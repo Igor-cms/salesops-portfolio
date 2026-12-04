@@ -2,7 +2,7 @@
 
 Demonstração de uma plataforma de operações comerciais com CRM, planejamento de vendas e gestão de contas.
 
-> **Projeto de portfólio:** use somente o Supabase local e os dados sintéticos incluídos. Não conecte este código a uma instância de produção.
+> **Projeto de portfólio:** sem configuração do Supabase, o site abre uma demonstração somente leitura com dados sintéticos e sem chamadas a serviços externos. Para explorar a aplicação completa, configure apenas uma instância local de desenvolvimento.
 
 ## Funcionalidades
 
@@ -18,13 +18,22 @@ Demonstração de uma plataforma de operações comerciais com CRM, planejamento
 - Supabase: PostgreSQL, Auth, Storage e Edge Functions
 - Vitest para testes unitários e ESLint para lint
 
-## Requisitos
+## Demonstração pública
+
+O deploy público usa uma interface estática e isolada, sem Supabase, login, gravações ou integrações externas. Os nomes, contas, valores e atividades são dados fictícios. Os botões de operações que alterariam dados ficam indisponíveis.
+
+- Quando as duas variáveis do Supabase estiverem ausentes, o app carrega automaticamente a demonstração offline.
+- Para abrir a demonstração mesmo com Supabase configurado, use `?demo=1`.
+- `VITE_DEMO_MODE=true` também força a demonstração no build.
+- A aplicação com autenticação e banco exige Supabase local; não use credenciais ou dados de produção.
+
+## Requisitos para desenvolvimento
 
 - Node.js 20 ou superior e npm
 - Docker Desktop em execução (ou outro runtime compatível com Docker)
 - Git
 
-O Supabase local baixa vários containers na primeira inicialização e pode exigir alguns GB de espaço em disco. O dashboard, as migrations e os dados de exemplo rodam localmente; integrações externas precisam de credenciais próprias e ficam indisponíveis até serem configuradas.
+O Supabase local baixa vários containers na primeira inicialização e pode exigir alguns GB de espaço em disco. Integrações externas precisam de credenciais próprias e ficam indisponíveis até serem configuradas.
 
 ## Instalação local
 
