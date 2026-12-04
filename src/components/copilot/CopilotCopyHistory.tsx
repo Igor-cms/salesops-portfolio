@@ -8,17 +8,6 @@ import { ChevronDown, ChevronRight, History, Loader2 } from 'lucide-react';
 
 import { supabase } from '@/integrations/supabase/client';
 
-interface CopyHistoryRow {
-  id: string;
-  created_at: string;
-  resolved_at: string | null;
-  status: string;
-  situation_summary: string | null;
-  suggested_message: string | null;
-  final_message: string | null;
-  next_activity: unknown;
-}
-
 // Desfecho da sugestão em uma palavra — é o que interessa de relance.
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   accepted: { label: 'enviada', cls: 'bg-emerald-50 text-emerald-700' },
@@ -56,8 +45,8 @@ export function CopilotCopyHistory({
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ['copilot-copy-history', clientId, dealPipedriveId],
     enabled: !!clientId && !!dealPipedriveId,
-    queryFn: async (): Promise<CopyHistoryRow[]> => {
-      const { data, error } = await (supabase as any)
+    queryFn: async () => {
+      const { data, error } = await supabase
         .from('copilot_suggestions')
         .select('id, created_at, resolved_at, status, situation_summary, suggested_message, final_message, next_activity')
         .eq('client_id', clientId)
@@ -65,7 +54,7 @@ export function CopilotCopyHistory({
         .order('created_at', { ascending: false })
         .limit(20);
       if (error) throw error;
-      return (data || []) as CopyHistoryRow[];
+      return data ?? [];
     },
   });
 

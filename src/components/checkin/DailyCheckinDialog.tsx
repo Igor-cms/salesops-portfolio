@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -9,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sun, Target, ListChecks, MessageSquare, CheckCircle2, Calendar, Activity, AlertCircle, Clock, Building } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { parseJsonField } from "@/lib/parseJsonField";
 import { format } from "date-fns";
@@ -162,7 +162,7 @@ export function DailyCheckinDialog({
         .select('id, title, description, sort_order')
         .eq('user_id', userId)
         .eq('client_id', clientId)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('sort_order', { ascending: true })
     ]);
     setIsDeveloper(!!roleRes.data);
@@ -328,7 +328,9 @@ export function DailyCheckinDialog({
           // Activity counts
           activities_scheduled_for_day: isDeveloper ? 0 : scheduledForDay.length,
           activities_overdue: isDeveloper ? 0 : overdue.length,
-        } as any, { onConflict: 'user_id,client_id,log_date' });
+        } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+          onConflict: 'user_id,client_id,log_date',
+        });
 
       if (error) throw error;
 

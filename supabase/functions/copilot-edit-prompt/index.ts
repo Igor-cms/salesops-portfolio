@@ -21,6 +21,15 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
+interface AnthropicMessageResponse {
+  content?: Array<{ type: string; text?: string }>;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 const OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -65,7 +74,7 @@ serve(async (req) => {
 
     // Só manager/owner edita prompts.
     const { data: roleRows } = await supabase.from('user_roles').select('role').eq('user_id', userId);
-    const roles = (roleRows || []).map((r: any) => r.role);
+    const roles = (roleRows || []).map((row: { role: string }) => row.role);
     if (!roles.some((r: string) => ['manager', 'owner', 'developer'].includes(r))) {
       return new Response(JSON.stringify({ error: 'Apenas managers editam prompts' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -75,7 +84,8 @@ serve(async (req) => {
     // Teto mensal de IA (compartilhado com as outras functions).
     const { data: monthRows } = await supabase
       .from('ai_usage_log').select('estimated_cost_usd').gte('created_at', monthStartIso());
-    const spent = (monthRows || []).reduce((acc: number, r: any) => acc + Number(r.estimated_cost_usd || 0), 0);
+    const spent = ((monthRows || []) as Array<{ estimated_cost_usd: number | string | null }>)
+      .reduce((acc, row) => acc + Number(row.estimated_cost_usd || 0), 0);
     if (spent >= AI_MONTHLY_BUDGET_USD) {
       return new Response(JSON.stringify({ error: `Orçamento mensal de IA atingido (US$ ${spent.toFixed(2)}).` }), {
         status: 402, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -123,7 +133,7 @@ ${String(direction).slice(0, 2000)}`;
       });
     }
 
-    const data = await response.json();
+    const data = await response.json() as AnthropicMessageResponse;
     const usage = data.usage || {};
     const inTok = Number(usage.input_tokens || 0);
     const outTok = Number(usage.output_tokens || 0);
@@ -133,13 +143,16 @@ ${String(direction).slice(0, 2000)}`;
       estimated_cost_usd: Number(cost.toFixed(5)),
     });
 
-    const textBlock = (data.content || []).find((b: any) => b.type === 'text');
-    let parsed: any;
+    const textBlock = data.content?.find((block) => block.type === 'text');
+    let parsed: unknown;
     try { parsed = JSON.parse(textBlock?.text || ''); }
     catch { throw new Error('A IA retornou um formato inválido. Tente novamente.'); }
+    if (!isRecord(parsed)) throw new Error('A IA retornou um formato inválido. Tente novamente.');
 
     // Trave: se a IA perdeu algum placeholder obrigatório, não devolve resultado.
-    const missing = placeholders.filter(p => !String(parsed.revised_prompt || '').includes(p));
+    const revisedPrompt = typeof parsed.revised_prompt === 'string' ? parsed.revised_prompt : '';
+    const summary = typeof parsed.summary === 'string' ? parsed.summary : '';
+    const missing = placeholders.filter(p => !revisedPrompt.includes(p));
     if (missing.length > 0) {
       return new Response(JSON.stringify({ error: `A revisão perdeu placeholders obrigatórios (${missing.join(', ')}). Tente reformular a direção.` }), {
         status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -153,7 +166,7 @@ ${String(direction).slice(0, 2000)}`;
     });
 
     return new Response(
-      JSON.stringify({ revisedPrompt: parsed.revised_prompt, summary: parsed.summary || '' }),
+      JSON.stringify({ revisedPrompt, summary }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (error: unknown) {

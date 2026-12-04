@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
@@ -182,7 +181,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Signal explicit deactivation to Auth.tsx instead of silent signOut
           try {
             sessionStorage.setItem('auth:deactivated', '1');
-          } catch {}
+          } catch {
+            // Storage can be unavailable in restricted browser contexts.
+          }
           await performSafeSignOut();
           return;
         }
@@ -198,10 +199,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // No profile yet — don't block. Use minimal placeholder from auth user.
         const { data: authUser } = await supabase.auth.getUser();
         if (authUser?.user) {
+          const fullName = authUser.user.user_metadata?.full_name;
           setProfile({
             id: authUser.user.id,
             email: authUser.user.email || '',
-            full_name: (authUser.user.user_metadata as any)?.full_name || null,
+            full_name: typeof fullName === 'string' && fullName ? fullName : null,
             avatar_url: null,
             is_approved: false,
           });
@@ -260,7 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Cliente externo (roasteria) — só enxerga o Painel da Conta.
   const isClient = roles.includes('client' as AppRole);
   const isLocalDev = window.location.hostname === 'localhost';
-  // More permissive: authenticated users with any role OR explicit approval are considered approved.
+  // More permissive: authenticated users with a role OR explicit approval are considered approved.
   // Avoids locking users out when profile row is missing or not yet hydrated.
   const isApproved = isLocalDev
     ? (user !== null)

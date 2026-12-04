@@ -17,8 +17,8 @@ interface AuditEntry {
   table_name: string;
   record_id: string;
   action: string;
-  old_data: any;
-  new_data: any;
+  old_data: unknown;
+  new_data: unknown;
   performed_by: string;
   performed_at: string;
   client_id: string | null;
@@ -64,8 +64,8 @@ export function CheckinAuditLog() {
 
       const allUserIds = [...new Set([...performerIds, ...affectedUserIds])];
 
-      let profilesMap: Record<string, string> = {};
-      let clientsMap: Record<string, string> = {};
+      const profilesMap: Record<string, string> = {};
+      const clientsMap: Record<string, string> = {};
 
       if (allUserIds.length > 0) {
         const { data: profiles } = await supabase
@@ -106,12 +106,15 @@ export function CheckinAuditLog() {
   };
 
   const getDescription = (entry: AuditEntry) => {
+    const oldData = isRecord(entry.old_data) ? entry.old_data : {};
+    const newData = isRecord(entry.new_data) ? entry.new_data : {};
+    const oldGoalName = typeof oldData.goal_name === "string" ? oldData.goal_name : "Meta sem nome";
+    const newGoalName = typeof newData.goal_name === "string" ? newData.goal_name : oldGoalName;
     if (entry.table_name === 'daily_checkin_goals' && entry.action === 'delete') {
-      const goalName = entry.old_data?.goal_name || 'Meta sem nome';
-      return `Meta "${goalName}" removida`;
+      return `Meta "${oldGoalName}" removida`;
     }
     if (entry.table_name === 'daily_checkin_goals' && entry.action === 'update') {
-      return `Meta "${entry.new_data?.goal_name || entry.old_data?.goal_name}" editada`;
+      return `Meta "${newGoalName}" editada`;
     }
     return `${entry.table_name} — ${entry.action}`;
   };
@@ -227,4 +230,8 @@ export function CheckinAuditLog() {
       </CardContent>
     </Card>
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

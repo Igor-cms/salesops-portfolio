@@ -10,6 +10,160 @@ const corsHeaders = {
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID');
 const GOOGLE_CLIENT_SECRET = Deno.env.get('GOOGLE_CLIENT_SECRET');
 
+type SupabaseClient = ReturnType<typeof createClient>;
+
+interface GoogleCalendarDate {
+  dateTime?: string;
+  date?: string;
+}
+
+interface GoogleCalendarEvent {
+  id?: string;
+  summary?: string;
+  start?: GoogleCalendarDate;
+  end?: GoogleCalendarDate;
+}
+
+interface GoogleCalendarEventInput {
+  summary: string;
+  description?: string;
+  start: { dateTime: string; timeZone: string };
+  end: { dateTime: string; timeZone: string };
+  attendees?: Array<{ email: string }>;
+  reminders?: { useDefault: boolean };
+  conferenceData?: {
+    createRequest: {
+      requestId: string;
+      conferenceSolutionKey: { type: string };
+    };
+  };
+}
+
+interface MeetingCalendarSummary {
+  id?: string;
+  google_event_id?: string | null;
+  guest_name?: string | null;
+  guest_email?: string | null;
+  guest_company?: string | null;
+}
+
+interface RepCompanyAssignmentRow {
+  id: string;
+  company_name: string;
+  company_email?: string | null;
+  performer_user_id?: string | null;
+  scheduled_by_user_id?: string | null;
+  client_id: string | null;
+  clients?: unknown;
+  created_at?: string | null;
+  updated_at?: string | null;
+  source?: string | null;
+}
+
+interface NewRepCompanyAssignment {
+  performer_user_id: string | null;
+  scheduled_by_user_id: string | null;
+  company_name: string;
+  company_email: string | null;
+  client_id: string;
+  source: 'calendar_import';
+}
+
+interface RepCompanyAssignmentUpdate {
+  updated_at: string;
+  performer_user_id?: string;
+  client_id?: string;
+  company_name?: string;
+  company_email?: string | null;
+}
+
+interface MeetingUpdate {
+  updated_at: string;
+  guest_name?: string;
+  guest_email?: string;
+  guest_company?: string;
+  scheduled_at?: string;
+  additional_guests?: string[] | null;
+  duration_minutes?: number;
+  notes?: string;
+  performer_user_id?: string;
+}
+
+interface PipedriveActivityPayload {
+  subject: string;
+  type: 'meeting';
+  due_date: string;
+  due_time: string;
+  duration: string;
+  done: 0;
+  note: string;
+  org_id?: number;
+  deal_id?: number;
+}
+
+interface OAuthTokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGoogleCalendarDate(value: unknown): value is GoogleCalendarDate {
+  return isRecord(value) &&
+    (value.dateTime === undefined || typeof value.dateTime === 'string') &&
+    (value.date === undefined || typeof value.date === 'string');
+}
+
+function isGoogleCalendarEvent(value: unknown): value is GoogleCalendarEvent {
+  return isRecord(value) &&
+    (value.id === undefined || typeof value.id === 'string') &&
+    (value.summary === undefined || typeof value.summary === 'string') &&
+    (value.start === undefined || isGoogleCalendarDate(value.start)) &&
+    (value.end === undefined || isGoogleCalendarDate(value.end));
+}
+
+function readGoogleCalendarEvents(value: unknown): GoogleCalendarEvent[] {
+  if (!isRecord(value) || !Array.isArray(value.items)) {
+    return [];
+  }
+
+  return (value.items as unknown[]).filter(isGoogleCalendarEvent);
+}
+
+function getRelatedClientName(value: unknown): string | undefined {
+  const relatedClient: unknown = Array.isArray(value) ? value[0] : value;
+  if (!isRecord(relatedClient) || typeof relatedClient.name !== 'string') {
+    return undefined;
+  }
+
+  return relatedClient.name;
+}
+
+function isRepCompanyAssignmentRow(value: unknown): value is RepCompanyAssignmentRow {
+  return isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.company_name === 'string' &&
+    (value.client_id === null || typeof value.client_id === 'string') &&
+    (value.company_email === undefined || value.company_email === null || typeof value.company_email === 'string') &&
+    (value.performer_user_id === undefined || value.performer_user_id === null || typeof value.performer_user_id === 'string') &&
+    (value.scheduled_by_user_id === undefined || value.scheduled_by_user_id === null || typeof value.scheduled_by_user_id === 'string') &&
+    (value.created_at === undefined || value.created_at === null || typeof value.created_at === 'string') &&
+    (value.updated_at === undefined || value.updated_at === null || typeof value.updated_at === 'string') &&
+    (value.source === undefined || value.source === null || typeof value.source === 'string');
+}
+
+function isOAuthTokenResponse(value: unknown): value is OAuthTokenResponse {
+  return isRecord(value) &&
+    (value.access_token === undefined || typeof value.access_token === 'string') &&
+    (value.expires_in === undefined || typeof value.expires_in === 'number') &&
+    (value.error === undefined || typeof value.error === 'string') &&
+    (value.error_description === undefined || typeof value.error_description === 'string');
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -113,7 +267,7 @@ serve(async (req) => {
         const normalizedEmail = companyEmail?.trim().toLowerCase() || '';
 
         // Build query to check both company name AND email
-        let query = supabase
+        const query = supabase
           .from('rep_company_assignments')
           .select('id, company_name, company_email, client_id, clients(name)')
           .eq('performer_user_id', performerUserId);
@@ -143,7 +297,7 @@ serve(async (req) => {
 
         if (conflictingAssignment) {
           // Conflict found - scheduler is assigned to this company for a different client
-          const clientName = (conflictingAssignment as any).clients?.name || 'Outro cliente';
+          const clientName = getRelatedClientName(conflictingAssignment.clients) || 'Outro cliente';
           const matchType = normalizedEmail && conflictingAssignment.company_email?.toLowerCase() === normalizedEmail 
             ? 'email' 
             : 'company';
@@ -272,7 +426,7 @@ serve(async (req) => {
           throw new Error('Missing assignmentId');
         }
 
-        const updateData: any = { updated_at: new Date().toISOString() };
+        const updateData: RepCompanyAssignmentUpdate = { updated_at: new Date().toISOString() };
         if (performerUserId) updateData.performer_user_id = performerUserId;
         if (clientId) updateData.client_id = clientId;
         if (companyName !== undefined) updateData.company_name = companyName;
@@ -442,8 +596,8 @@ serve(async (req) => {
             });
           }
 
-          const data = await response.json();
-          const events = (data.items || []).map((event: any) => ({
+          const data: unknown = await response.json();
+          const events = readGoogleCalendarEvents(data).map(event => ({
             id: event.id,
             title: event.summary || '(Busy)',
             start: event.start?.dateTime || event.start?.date,
@@ -543,8 +697,8 @@ serve(async (req) => {
             });
           }
 
-          const data = await response.json();
-          const googleEvents = (data.items || []).map((event: any) => ({
+          const data: unknown = await response.json();
+          const googleEvents = readGoogleCalendarEvents(data).map(event => ({
             id: event.id,
             title: event.summary || '(Busy)',
             start: event.start?.dateTime || event.start?.date,
@@ -553,25 +707,36 @@ serve(async (req) => {
           }));
 
           // Cross-reference with meetings table to attach meetingId and guest info
-          const googleEventIds = googleEvents.map((e: any) => e.id).filter(Boolean);
-          let meetingsMap: Record<string, any> = {};
+          const googleEventIds = googleEvents
+            .map(event => event.id)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0);
+          const meetingsMap: Record<string, MeetingCalendarSummary> = {};
           if (googleEventIds.length > 0) {
             const { data: meetings } = await supabase
               .from('meetings')
               .select('id, google_event_id, guest_name, guest_email, guest_company')
               .in('google_event_id', googleEventIds);
             
-            if (meetings) {
-              for (const m of meetings) {
-                if (m.google_event_id) {
-                  meetingsMap[m.google_event_id] = m;
+            const meetingRows: unknown = meetings;
+            if (Array.isArray(meetingRows)) {
+              for (const row of meetingRows as unknown[]) {
+                if (!isRecord(row) || typeof row.google_event_id !== 'string') {
+                  continue;
                 }
+
+                meetingsMap[row.google_event_id] = {
+                  id: typeof row.id === 'string' ? row.id : undefined,
+                  google_event_id: row.google_event_id,
+                  guest_name: typeof row.guest_name === 'string' ? row.guest_name : null,
+                  guest_email: typeof row.guest_email === 'string' ? row.guest_email : null,
+                  guest_company: typeof row.guest_company === 'string' ? row.guest_company : null,
+                };
               }
             }
           }
 
-          const events = googleEvents.map((event: any) => {
-            const meeting = meetingsMap[event.id];
+          const events = googleEvents.map(event => {
+            const meeting = event.id ? meetingsMap[event.id] : undefined;
             return {
               ...event,
               meetingId: meeting?.id || undefined,
@@ -933,7 +1098,7 @@ serve(async (req) => {
 
               // EVENT 1: Invite to GUEST (coffee shop sees roastery email only)
               // If rep is same as client calendar, add rep as attendee here so they see the event
-              const guestEventBody: any = {
+              const guestEventBody: GoogleCalendarEventInput = {
                 summary: tituloEvento,
                 description: notes || `Meeting scheduled via ${clientName}`,
                 start: {
@@ -994,7 +1159,7 @@ serve(async (req) => {
               // segundo evento seria duplicata.
               if (!convitePeloPerformer && performerCalendarEmail && !isPerformerSameAsClientCalendar && performerCalendarEmail.toLowerCase() !== normalizedGuestEmail) {
                 console.log(`[create_meeting] EVENT 2: Sending performer invite to ${performerCalendarEmail}`);
-                const performerEventBody: any = {
+                const performerEventBody: GoogleCalendarEventInput = {
                   summary: `Meeting with ${guestName} (${guestCompany})`,
                   description: `Meeting booked via SalesOps\n\nGuest: ${guestName}\nCompany: ${guestCompany}\nEmail: ${guestEmail}${meetLink ? `\n\nMeet Link: ${meetLink}` : ''}${notes ? `\n\nNotes: ${notes}` : ''}`,
                   start: {
@@ -1148,7 +1313,7 @@ serve(async (req) => {
             const dueDate = scheduledDate.toISOString().split('T')[0]; // YYYY-MM-DD
             const dueTime = scheduledDate.toTimeString().substring(0, 5); // HH:MM local
             
-            const activityPayload: Record<string, any> = {
+            const activityPayload: PipedriveActivityPayload = {
               subject: `Meeting: ${guestName}${guestCompany ? ` - ${guestCompany}` : ''}`,
               type: 'meeting',
               due_date: dueDate,
@@ -1624,9 +1789,15 @@ serve(async (req) => {
             .select('id, company_name, company_email, performer_user_id, scheduled_by_user_id, client_id, clients(name)');
 
           // Build a map of company -> existing assignments (across all clients)
-          const companyAssignmentsMap = new Map<string, any[]>();
-          for (const a of (allAssignments || [])) {
-            const key = a.company_name?.toLowerCase();
+          const companyAssignmentsMap = new Map<string, RepCompanyAssignmentRow[]>();
+          const assignmentRows: unknown = allAssignments;
+          for (const row of Array.isArray(assignmentRows) ? assignmentRows as unknown[] : []) {
+            if (!isRepCompanyAssignmentRow(row)) {
+              continue;
+            }
+
+            const a = row;
+            const key = a.company_name.toLowerCase();
             if (!companyAssignmentsMap.has(key)) {
               companyAssignmentsMap.set(key, []);
             }
@@ -1635,7 +1806,7 @@ serve(async (req) => {
 
           // Create new assignments and detect conflicts
           let importedCount = 0;
-          const newAssignments: any[] = [];
+          const newAssignments: NewRepCompanyAssignment[] = [];
           const importedIds: string[] = [];
           const skippedExisting: string[] = [];
           const conflicts: Array<{
@@ -1682,7 +1853,7 @@ serve(async (req) => {
                   existingAssignments: conflictingAssignments.map(a => ({
                     id: a.id,
                     clientId: a.client_id,
-                    clientName: a.clients?.name || 'Unknown',
+                    clientName: getRelatedClientName(a.clients) || 'Unknown',
                     scheduledByUserId: a.performer_user_id
                   }))
                 });
@@ -1817,7 +1988,7 @@ serve(async (req) => {
           companiesMap.get(key)!.assignments.push({
             id: assignment.id,
             clientId: assignment.client_id,
-            clientName: (assignment as any).clients?.name || 'Unknown',
+            clientName: getRelatedClientName(assignment.clients) || 'Unknown',
             repId: responsibleUserId,
             repName: profile?.full_name || profile?.email || 'Unknown',
             createdAt: assignment.created_at,
@@ -2372,7 +2543,7 @@ serve(async (req) => {
         }
 
         // 2. Update meeting in database
-        const updateData: any = {
+        const updateData: MeetingUpdate = {
           updated_at: new Date().toISOString(),
         };
 
@@ -2524,7 +2695,7 @@ serve(async (req) => {
               const finalGuestCompany = guestCompany !== undefined ? guestCompany : meeting.guest_company;
               const finalGuestEmail = normalizedGuestEmail || meeting.guest_email;
 
-              const performerEventBody: any = {
+              const performerEventBody: GoogleCalendarEventInput = {
                 summary: `Meeting with ${finalGuestName || 'Guest'} (${finalGuestCompany || 'Company'})`,
                 start: { dateTime: eventStart.toISOString(), timeZone: tz },
                 end: { dateTime: eventEnd.toISOString(), timeZone: tz },
@@ -2674,7 +2845,7 @@ serve(async (req) => {
 // o calendar_email configurado no google_calendar_tokens e cai no e-mail do
 // perfil — mesma resolucao aplicada em create_meeting.
 async function resolvePerformerCalendarEmail(
-  supabase: any,
+  supabase: SupabaseClient,
   performerUserId: string,
 ): Promise<string | null> {
   const [{ data: profile }, { data: calendarToken }] = await Promise.all([
@@ -2688,7 +2859,7 @@ async function resolvePerformerCalendarEmail(
   return calendarToken?.calendar_email || profile?.email || null;
 }
 
-async function refreshAccessToken(supabase: any, userId: string, refreshToken: string): Promise<string> {
+async function refreshAccessToken(supabase: SupabaseClient, userId: string, refreshToken: string): Promise<string> {
   console.log(`[Token Refresh] Attempting to refresh token for user ${userId}`);
   
   const refreshResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -2702,7 +2873,11 @@ async function refreshAccessToken(supabase: any, userId: string, refreshToken: s
     })
   });
 
-  const refreshData = await refreshResponse.json();
+  const refreshValue: unknown = await refreshResponse.json();
+  if (!isOAuthTokenResponse(refreshValue)) {
+    throw new Error('Invalid token refresh response');
+  }
+  const refreshData = refreshValue;
 
   if (!refreshResponse.ok) {
     console.error(`[Token Refresh FAILED] User ${userId} - Status: ${refreshResponse.status}`, {
@@ -2711,6 +2886,10 @@ async function refreshAccessToken(supabase: any, userId: string, refreshToken: s
       timestamp: new Date().toISOString()
     });
     throw new Error(`Token refresh failed: ${refreshData.error_description || refreshData.error || 'Unknown error'}`);
+  }
+
+  if (typeof refreshData.access_token !== 'string' || typeof refreshData.expires_in !== 'number') {
+    throw new Error('Token refresh response is missing token data');
   }
 
   const expiresAt = new Date(Date.now() + refreshData.expires_in * 1000).toISOString();
@@ -2732,7 +2911,7 @@ async function refreshAccessToken(supabase: any, userId: string, refreshToken: s
   return refreshData.access_token;
 }
 
-async function refreshClientCalendarToken(supabase: any, clientId: string, refreshToken: string): Promise<string> {
+async function refreshClientCalendarToken(supabase: SupabaseClient, clientId: string, refreshToken: string): Promise<string> {
   console.log(`[Client Token Refresh] Attempting to refresh token for client ${clientId}`);
   
   const refreshResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -2746,7 +2925,11 @@ async function refreshClientCalendarToken(supabase: any, clientId: string, refre
     })
   });
 
-  const refreshData = await refreshResponse.json();
+  const refreshValue: unknown = await refreshResponse.json();
+  if (!isOAuthTokenResponse(refreshValue)) {
+    throw new Error('Invalid client token refresh response');
+  }
+  const refreshData = refreshValue;
 
   if (!refreshResponse.ok) {
     console.error(`[Client Token Refresh FAILED] Client ${clientId} - Status: ${refreshResponse.status}`, {
@@ -2755,6 +2938,10 @@ async function refreshClientCalendarToken(supabase: any, clientId: string, refre
       timestamp: new Date().toISOString()
     });
     throw new Error(`Client token refresh failed: ${refreshData.error_description || refreshData.error || 'Unknown error'}`);
+  }
+
+  if (typeof refreshData.access_token !== 'string' || typeof refreshData.expires_in !== 'number') {
+    throw new Error('Client token refresh response is missing token data');
   }
 
   const expiresAt = new Date(Date.now() + refreshData.expires_in * 1000).toISOString();

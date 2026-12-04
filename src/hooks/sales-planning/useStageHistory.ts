@@ -21,7 +21,7 @@ export function useStageHistory(
     queryKey: ['sp_stage_history_deal', clientId, dealPipedriveId],
     enabled: !!clientId && !!dealPipedriveId,
     queryFn: async (): Promise<StageHistoryRow[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('sp_stage_history')
         .select('*')
         .eq('client_id', clientId)

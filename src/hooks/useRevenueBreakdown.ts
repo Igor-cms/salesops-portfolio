@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -120,7 +119,7 @@ export interface ClientGroup {
   cycleEnd: Date;
   cycleLabel: string;         // e.g. "01/05 – 31/05" or "21/04 – 20/05"
   accountTarget: number;      // from monthly_planning
-  hasPipelineTargets: boolean; // true if any pipeline_monthly_targets exist for this client
+  hasPipelineTargets: boolean; // true when pipeline_monthly_targets exist for this client
   pipelineRows: PipelineRow[];
   totalPrevRealized: number;
   totalRealized: number;
@@ -333,7 +332,7 @@ export function useRevenueBreakdown() {
       const currency = currencyMap[clientId] || 'EUR';
       const accountTarget = monthlyPlanning?.[clientId] ?? 0;
 
-      // Check if any pipeline-level targets were saved for this client
+      // Check whether pipeline-level targets were saved for this client
       const hasPipelineTargets = (pipelineTargets || []).some(t => t.client_id === clientId);
 
       const pipelineRows: PipelineRow[] = clientPipelines.map(pipeline => {

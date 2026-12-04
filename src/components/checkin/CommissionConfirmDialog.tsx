@@ -27,8 +27,23 @@ import { supabase } from '@/integrations/supabase/client';
 import { useCommissionData } from '@/hooks/useCommissionData';
 import { applyOverride, type CommissionOverride } from '@/hooks/useCommissionOverrides';
 
-// Tabela nova, ainda fora do types.ts gerado — ver useCommissionConfirmations.
-const db = supabase as unknown as { from: (table: string) => any };
+interface CommissionQueryResult {
+  data: Record<string, unknown> | null;
+  error: { message: string } | null;
+}
+
+interface CommissionQuery {
+  select(columns: string): CommissionQuery;
+  eq(column: string, value: string): CommissionQuery;
+  maybeSingle(): PromiseLike<CommissionQueryResult>;
+  upsert(
+    values: Record<string, unknown>,
+    options: { onConflict: string },
+  ): PromiseLike<Pick<CommissionQueryResult, "error">>;
+}
+
+// These tables are not yet represented in the generated database types.
+const db = supabase as unknown as { from: (table: string) => CommissionQuery };
 
 interface Props {
   userId: string;
@@ -93,11 +108,11 @@ export function CommissionConfirmDialog({ userId, onClose }: Props) {
       setOverride(
         o
           ? {
-              profile_id: o.profile_id,
+              profile_id: typeof o.profile_id === "string" ? o.profile_id : userId,
               valor_leads: o.valor_leads == null ? null : Number(o.valor_leads),
               valor_meetings: o.valor_meetings == null ? null : Number(o.valor_meetings),
               valor_deals: o.valor_deals == null ? null : Number(o.valor_deals),
-              motivo: o.motivo,
+              motivo: typeof o.motivo === "string" ? o.motivo : null,
             }
           : null,
       );
@@ -145,7 +160,7 @@ export function CommissionConfirmDialog({ userId, onClose }: Props) {
                   fixo: parseValor(corr.fixo),
                 }
               : null,
-        },
+        } satisfies Record<string, unknown>,
         { onConflict: 'profile_id,reference_month' },
       );
       if (error) throw error;

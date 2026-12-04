@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { mapNoteToRow } from "../_shared/pipedrive.ts";
+import {
+  asPipedriveEntityPayload,
+  isRecord,
+  mapNoteToRow,
+  type PipedriveSupabaseClient,
+} from "../_shared/pipedrive.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -12,17 +17,24 @@ const corsHeaders = {
 // imediatamente (o webhook/incremental confirmaria depois, mas assim a replica
 // nunca fica atras da acao do proprio usuario). Best-effort: falha aqui nao
 // quebra a operacao principal.
-// deno-lint-ignore no-explicit-any
-async function mirrorNoteUpsert(supabase: any, clientId: string, note: any): Promise<void> {
-  if (!note || note.id == null) return;
+async function mirrorNoteUpsert(
+  supabase: PipedriveSupabaseClient,
+  clientId: string,
+  note: unknown,
+): Promise<void> {
+  const payload = asPipedriveEntityPayload(note);
+  if (!payload) return;
   const { error } = await supabase
     .from("pipedrive_notes")
-    .upsert(mapNoteToRow(note, clientId), { onConflict: "client_id,pipedrive_id" });
+    .upsert(mapNoteToRow(payload, clientId), { onConflict: "client_id,pipedrive_id" });
   if (error) console.warn("[pipedrive-notes] mirror upsert failed:", error.message);
 }
 
-// deno-lint-ignore no-explicit-any
-async function mirrorNoteDelete(supabase: any, clientId: string, noteId: number): Promise<void> {
+async function mirrorNoteDelete(
+  supabase: PipedriveSupabaseClient,
+  clientId: string,
+  noteId: number,
+): Promise<void> {
   const { error } = await supabase
     .from("pipedrive_notes")
     .delete()
@@ -102,13 +114,26 @@ serve(async (req) => {
           );
         }
 
-        const notes = (rows || []).map((row: any) => ({
+        const notes = ((rows || []) as Array<{
+          pipedrive_id: string;
+          content: string | null;
+          pipedrive_add_time: string | null;
+          pipedrive_update_time: string | null;
+          user_name: string | null;
+          raw: unknown;
+          active_flag: boolean | null;
+        }>).map((row) => ({
           id: parseInt(row.pipedrive_id, 10),
           content: row.content,
           add_time: row.pipedrive_add_time,
           update_time: row.pipedrive_update_time,
           user: row.user_name
-            ? { name: row.user_name, email: row.raw?.user?.email ?? "" }
+            ? {
+                name: row.user_name,
+                email: isRecord(row.raw) && isRecord(row.raw.user) && typeof row.raw.user.email === "string"
+                  ? row.raw.user.email
+                  : "",
+              }
             : null,
           active_flag: row.active_flag,
         }));

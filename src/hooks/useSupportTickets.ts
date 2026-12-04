@@ -36,7 +36,7 @@ export function useSupportTickets(clientId?: string | null) {
   const query = useQuery({
     queryKey: key,
     queryFn: async (): Promise<SupportTicket[]> => {
-      let q = (supabase as any)
+      let q = supabase
         .from('support_tickets')
         .select(TICKET_COLUMNS)
         .order('sort_order', { ascending: true })
@@ -58,7 +58,7 @@ export function useSupportTickets(clientId?: string | null) {
         Partial<Pick<SupportTicket, 'deal_pipedrive_id' | 'problem' | 'needed_to_proceed' | 'priority' | 'status'>>,
     ) => {
       const { data: userData } = await supabase.auth.getUser();
-      const { error } = await (supabase as any).from('support_tickets').insert({
+      const { error } = await supabase.from('support_tickets').insert({
         ...input,
         created_by: userData.user?.id ?? null,
       });
@@ -75,7 +75,7 @@ export function useSupportTickets(clientId?: string | null) {
       } else if (patch.status) {
         next.resolved_at = null;
       }
-      const { error } = await (supabase as any).from('support_tickets').update(next).eq('id', id);
+      const { error } = await supabase.from('support_tickets').update(next).eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -83,7 +83,7 @@ export function useSupportTickets(clientId?: string | null) {
 
   const deleteTicket = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any).from('support_tickets').delete().eq('id', id);
+      const { error } = await supabase.from('support_tickets').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -117,7 +117,7 @@ export function useLinkedDeal(dealPipedriveId: string | null | undefined) {
     queryKey: ['support-linked-deal', dealPipedriveId],
     enabled: !!dealPipedriveId,
     queryFn: async (): Promise<LinkedDeal | null> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_deals')
         .select('id, pipedrive_id, title, organization_name, amount, currency, stage, status, person_name')
         .eq('pipedrive_id', dealPipedriveId as string)
@@ -146,7 +146,7 @@ export function useDealActivities(dealPipedriveId: string | null | undefined) {
     queryKey: ['support-deal-activities', dealPipedriveId],
     enabled: !!dealPipedriveId,
     queryFn: async (): Promise<DealActivity[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_activities')
         .select('id, subject, type, done, due_date, marked_as_done_time, pipedrive_add_time, note, public_description')
         .eq('deal_pipedrive_id', dealPipedriveId as string)

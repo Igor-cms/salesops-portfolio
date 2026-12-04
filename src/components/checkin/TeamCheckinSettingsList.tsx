@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,6 +14,7 @@ import {
   GripVertical, ChevronDown, ChevronRight, User, Eye, Save, Check, Building, UserPlus, AlertTriangle
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { useAutoCalculatedGoals } from "@/hooks/useAutoCalculatedGoals";
 
@@ -159,7 +159,7 @@ function MemberSettingsCard({
       .select('*')
       .eq('user_id', member.id)
       .eq('client_id', clientId)
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .is('deleted_at', null)
       .order('sort_order', { ascending: true });
 
@@ -200,7 +200,9 @@ function MemberSettingsCard({
           checkout_time: checkoutTime + ':00',
           timezone,
           checkin_enabled: enabled
-        } as any, { onConflict: 'user_id,client_id' });
+        } as unknown as Database["public"]["Tables"]["daily_checkin_settings"]["Insert"], {
+          onConflict: 'user_id,client_id',
+        });
 
       if (error) throw error;
 
@@ -261,7 +263,7 @@ function MemberSettingsCard({
     ]);
   };
 
-  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: any) => {
+  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: string | number | boolean | null) => {
     const updated = [...customGoals];
     updated[index] = { ...updated[index], [field]: value };
     setCustomGoals(updated);
@@ -293,7 +295,9 @@ function MemberSettingsCard({
           override_daily_revenue: !useAutoRevenue && overrideRevenue ? parseFloat(overrideRevenue) : null,
           override_daily_meetings: !useAutoMeetings && overrideMeetings ? parseInt(overrideMeetings) : null,
           checkin_enabled: checkinEnabled
-        } as any, { onConflict: 'user_id,client_id' });
+        } as unknown as Database["public"]["Tables"]["daily_checkin_settings"]["Insert"], {
+          onConflict: 'user_id,client_id',
+        });
 
       if (settingsError) throw settingsError;
 
@@ -315,7 +319,7 @@ function MemberSettingsCard({
             table_name: 'daily_checkin_goals',
             record_id: oldGoal.id,
             action: 'delete',
-            old_data: oldGoal as any,
+            old_data: oldGoal,
             performed_by: currentUser,
             client_id: clientId,
             user_id: member.id,
@@ -339,7 +343,7 @@ function MemberSettingsCard({
               daily_target: String(goal.daily_target),
               is_auto_calculated: goal.is_auto_calculated,
               sort_order: goal.sort_order
-            } as any);
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Insert"]);
         } else {
           await supabase
             .from('daily_checkin_goals')
@@ -350,7 +354,7 @@ function MemberSettingsCard({
               daily_target: String(goal.daily_target),
               is_auto_calculated: goal.is_auto_calculated,
               sort_order: goal.sort_order
-            } as any)
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Update"])
             .eq('id', goal.id);
         }
       }

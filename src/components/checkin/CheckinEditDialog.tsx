@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -27,6 +26,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { STD_ATIVIDADES, subGoalIds } from '@/lib/checkinStdGoals';
@@ -53,6 +53,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { fromISODate } from "@/lib/businessDays";
 import { Checkbox } from "@/components/ui/checkbox";
+import { parseCheckinJsonRecords } from "./checkinJson";
 
 interface CustomGoalTarget {
   id: string;
@@ -86,7 +87,7 @@ interface DevTaskRow {
 }
 
 // Normalize a DB/JSON time value to the 'HH:MM' the input expects.
-const toTimeInput = (v?: string | null) => (v ? String(v).slice(0, 5) : "");
+const toTimeInput = (v: unknown) => (v ? String(v).slice(0, 5) : "");
 
 // Convert an ISO timestamp to a value suitable for <input type="datetime-local"> (local time).
 const toDateTimeLocalInput = (iso?: string | null) => {
@@ -107,8 +108,8 @@ const fromDateTimeLocalInput = (s: string): string | null => {
 
 interface CheckinLogData {
   id: string;
-  user_id?: string;
-  client_id?: string;
+  user_id: string;
+  client_id: string;
   log_date: string;
   checkin_at: string | null;
   checkout_at: string | null;
@@ -118,7 +119,7 @@ interface CheckinLogData {
   manager_question?: string | null;
   daily_revenue_target: number;
   daily_meetings_target: number;
-  daily_orders_target?: number | null;
+  daily_orders_target: number | null;
   checkout_revenue_achieved: number | null;
   checkout_meetings_achieved: number | null;
   checkout_orders_achieved: number | null;
@@ -126,8 +127,24 @@ interface CheckinLogData {
   checkout_difference_explanation: string | null;
   custom_goals_targets: CustomGoalTarget[] | null;
   checkout_custom_goals_achieved: CustomGoalAchieved[] | null;
-  priorities?: any[] | null;
+  priorities?: CheckinPriority[] | null;
   client_name?: string;
+}
+
+interface CheckinPriority {
+  id: string;
+  title: string;
+  type?: string;
+  selected?: boolean;
+  start_time?: string | null;
+  end_time?: string | null;
+  subtasks?: unknown;
+  forecast_date?: string | null;
+  forecast_history?: unknown;
+}
+
+function isCheckinTaskRecord(value: Record<string, unknown>): value is Record<string, unknown> & { id: string } {
+  return typeof value.id === "string";
 }
 
 interface CheckinEditDialogProps {
@@ -461,32 +478,32 @@ export function CheckinEditDialog({
   useEffect(() => {
     if (log) {
       const priorities = Array.isArray(log.priorities) ? log.priorities : [];
-      const devMode = priorities.some((p: any) => p?.type === 'dev_task' || 'selected' in (p || {}));
+      const devMode = priorities.some((priority) => priority.type === 'dev_task' || 'selected' in priority);
       setIsDevLog(devMode);
 
       if (devMode) {
-        const achievedRaw = parseJsonField<any>(log.checkout_custom_goals_achieved as any);
+        const achievedRaw = parseCheckinJsonRecords(log.checkout_custom_goals_achieved);
         // Só tarefas moram aqui. As métricas do dev ficam em developer_metrics,
         // fora do log por conta — o filtro é defensivo contra logs antigos.
-        const achievedTasks = achievedRaw.filter(isDevTaskEntry);
-        const achievedById = new Map<string, any>();
-        const extras: any[] = [];
-        achievedTasks.forEach((t: any) => {
-          if (t?.is_extra) extras.push(t);
-          else if (t?.id) achievedById.set(t.id, t);
+        const achievedTasks = achievedRaw.filter(isDevTaskEntry).filter(isCheckinTaskRecord);
+        const achievedById = new Map<string, Record<string, unknown>>();
+        const extras: Record<string, unknown>[] = [];
+        achievedTasks.forEach((task) => {
+          if (task.is_extra) extras.push(task);
+          else if (typeof task.id === "string") achievedById.set(task.id, task);
         });
         const base: DevTaskRow[] = priorities
-          .filter((p: any) => p?.type === 'dev_task' || p?.selected)
-          .map((p: any) => {
+          .filter((priority) => priority.type === 'dev_task' || priority.selected)
+          .map((p) => {
             const match = achievedById.get(p.id);
             // O check-out é a fonte mais recente do recorte do dia; sem ele,
             // valem as subtarefas planejadas no check-in.
             const subsFromCheckout = parseSubtasks(match?.subtasks);
             return {
               id: p.id,
-              title: match?.title ?? p.title ?? '',
+              title: typeof match?.title === "string" ? match.title : p.title,
               status: parseTaskStatus(match?.status),
-              forecast_date: match?.forecast_date ?? null,
+              forecast_date: typeof match?.forecast_date === "string" ? match.forecast_date : null,
               forecast_history: parseForecastHistory(match?.forecast_history),
               is_extra: false,
               start_time: toTimeInput(match?.start_time ?? p.start_time),
@@ -494,16 +511,16 @@ export function CheckinEditDialog({
               subtasks: subsFromCheckout.length > 0 ? subsFromCheckout : parseSubtasks(p.subtasks),
             };
           });
-        const extraRows: DevTaskRow[] = extras.map((t: any) => ({
-          id: t.id || crypto.randomUUID(),
-          title: t.title || '',
-          status: parseTaskStatus(t.status),
-          forecast_date: t.forecast_date ?? null,
-          forecast_history: parseForecastHistory(t.forecast_history),
+        const extraRows: DevTaskRow[] = extras.map((task) => ({
+          id: typeof task.id === "string" ? task.id : crypto.randomUUID(),
+          title: typeof task.title === "string" ? task.title : '',
+          status: parseTaskStatus(task.status),
+          forecast_date: typeof task.forecast_date === "string" ? task.forecast_date : null,
+          forecast_history: parseForecastHistory(task.forecast_history),
           is_extra: true,
-          start_time: toTimeInput(t.start_time),
-          end_time: toTimeInput(t.end_time),
-          subtasks: parseSubtasks(t.subtasks),
+          start_time: toTimeInput(task.start_time),
+          end_time: toTimeInput(task.end_time),
+          subtasks: parseSubtasks(task.subtasks),
         }));
         const allTasks = [...base, ...extraRows];
         setDevTasks(allTasks);
@@ -516,7 +533,7 @@ export function CheckinEditDialog({
 
       // Initialize check-in fields
       setMeetingsTarget(log.daily_meetings_target || 0);
-      setOrdersTarget((log as any).daily_orders_target || 0);
+      setOrdersTarget(log.daily_orders_target || 0);
       setRevenueTarget(log.daily_revenue_target || 0);
       setCanAchieve(
         log.checkin_can_achieve === true ? 'yes' : 
@@ -539,28 +556,28 @@ export function CheckinEditDialog({
       {
         const achievedRaw = parseJsonField<CustomGoalAchieved>(log.checkout_custom_goals_achieved);
         const targetsRaw = parseJsonField<CustomGoalTarget>(log.custom_goals_targets);
-        const targetById = new Map(targetsRaw.map((t: any) => [t.id, t]));
-        const achievedById = new Map(achievedRaw.map((a: any) => [a.id, a]));
+        const targetById = new Map(targetsRaw.map((target) => [target.id, target]));
+        const achievedById = new Map(achievedRaw.map((goal) => [goal.id, goal]));
         const merged: CustomGoalAchieved[] = [];
         // Preserve order from targets first (definition order), then any extras from achieved
-        targetsRaw.forEach((t: any) => {
-          const a = achievedById.get(t.id) || {};
+        targetsRaw.forEach((target) => {
+          const achieved = achievedById.get(target.id);
           merged.push({
-            id: t.id,
-            goal_name: t.goal_name ?? a.goal_name ?? '',
-            goal_type: t.goal_type ?? a.goal_type ?? 'number',
-            daily_target: Number(t.daily_target ?? a.daily_target ?? 0),
-            achieved: Number(a.achieved ?? 0),
+            id: target.id,
+            goal_name: target.goal_name ?? achieved?.goal_name ?? '',
+            goal_type: target.goal_type ?? achieved?.goal_type ?? 'number',
+            daily_target: Number(target.daily_target ?? achieved?.daily_target ?? 0),
+            achieved: Number(achieved?.achieved ?? 0),
           });
         });
-        achievedRaw.forEach((a: any) => {
-          if (!targetById.has(a.id)) {
+        achievedRaw.forEach((goal) => {
+          if (!targetById.has(goal.id)) {
             merged.push({
-              id: a.id,
-              goal_name: a.goal_name ?? '',
-              goal_type: a.goal_type ?? 'number',
-              daily_target: Number(a.daily_target ?? 0),
-              achieved: Number(a.achieved ?? 0),
+              id: goal.id,
+              goal_name: goal.goal_name ?? '',
+              goal_type: goal.goal_type ?? 'number',
+              daily_target: Number(goal.daily_target ?? 0),
+              achieved: Number(goal.achieved ?? 0),
             });
           }
         });
@@ -583,11 +600,11 @@ export function CheckinEditDialog({
       const { data } = await supabase
         .from('daily_checkin_goals')
         .select('id, parent_std_metric')
-        .eq('user_id', (log as any).user_id)
-        .eq('client_id', (log as any).client_id)
+        .eq('user_id', log.user_id)
+        .eq('client_id', log.client_id)
         .eq('is_active', true)
         .is('deleted_at', null);
-      if (!cancelado) setSubAtividades(subGoalIds((data ?? []) as any, STD_ATIVIDADES));
+      if (!cancelado) setSubAtividades(subGoalIds(data ?? [], STD_ATIVIDADES));
     })();
     return () => { cancelado = true; };
   }, [open, log]);
@@ -702,10 +719,10 @@ export function CheckinEditDialog({
     // Insert with the structured payload. If the `data` column is not present
     // yet (migration not applied), fall back to a notification without it so
     // the owner is still alerted (bell + blocking modal with the summary).
-    const { error } = await supabase.from('notifications').insert({ ...baseRow, data: dataPayload } as any);
+    const { error } = await supabase.from('notifications').insert({ ...baseRow, data: dataPayload });
     if (error) {
       console.warn('Notification insert with data failed; retrying without data column:', error);
-      const retry = await supabase.from('notifications').insert(baseRow as any);
+      const retry = await supabase.from('notifications').insert(baseRow);
       if (retry.error) throw retry.error;
     }
   };
@@ -715,7 +732,7 @@ export function CheckinEditDialog({
 
     setIsSaving(true);
     try {
-      let updateData: Record<string, any>;
+      let updateData: Record<string, unknown>;
 
       if (isDevLog) {
         // Developers manage a single unified task list. We persist both the
@@ -753,7 +770,7 @@ export function CheckinEditDialog({
             start_time: t.start_time || null,
             end_time: t.end_time || null,
             subtasks: t.subtasks,
-          })) as any,
+          })),
           checkout_comments: checkoutComments || null,
         };
         if (log.checkout_at) {
@@ -800,7 +817,7 @@ export function CheckinEditDialog({
       
       const { data: updatedData, error } = await supabase
         .from('daily_checkin_logs')
-        .update(updateData as any)
+        .update(updateData as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Update"])
         .eq('id', log.id)
         .select('id');
       
@@ -816,9 +833,9 @@ export function CheckinEditDialog({
       // When someone other than the developer edits their dev task list, notify
       // the owner of the log with exactly what changed. Failure here must not
       // break the save, so it is isolated in its own try/catch.
-      const ownerId = (log as any).user_id;
+      const ownerId = log.user_id;
       if (isDevLog) {
-        const clientForSync = (log as any).client_id;
+        const clientForSync = log.client_id;
         try {
           // Fuso do usuário/cliente para definir "hoje".
           let tz: string | null = null;
@@ -829,7 +846,7 @@ export function CheckinEditDialog({
               .eq('user_id', ownerId)
               .eq('client_id', clientForSync)
               .maybeSingle();
-            tz = (tzRow as any)?.timezone ?? null;
+            tz = tzRow?.timezone ?? null;
           }
           // Só o check-in do DIA ATUAL propaga para o modelo de tarefas e para as
           // Configurações. Espelha as adições/edições/remoções feitas nesta edição
@@ -862,8 +879,8 @@ export function CheckinEditDialog({
       // (checkoutOnly = edição do próprio check-out pelo rep, que não reconfigura
       // o usuário). O dono é avisado de qualquer alteração feita por outra pessoa.
       if (!isDevLog && !checkoutOnly) {
-        const ownerForSync = (log as any).user_id;
-        const clientForSync = (log as any).client_id;
+        const ownerForSync = log.user_id;
+        const clientForSync = log.client_id;
         const after = {
           manager_direction: direction || null,
           manager_question: managerQuestion || null,
@@ -875,7 +892,7 @@ export function CheckinEditDialog({
           manager_direction: log.manager_direction ?? null,
           manager_question: log.manager_question ?? null,
           daily_meetings_target: log.daily_meetings_target || 0,
-          daily_orders_target: (log as any).daily_orders_target || 0,
+          daily_orders_target: log.daily_orders_target || 0,
           daily_revenue_target: log.daily_revenue_target || 0,
         };
         try {
@@ -888,7 +905,7 @@ export function CheckinEditDialog({
               .eq('user_id', ownerForSync)
               .eq('client_id', clientForSync)
               .maybeSingle();
-            tz = (tzRow as any)?.timezone ?? null;
+            tz = tzRow?.timezone ?? null;
           }
           const isToday = log.log_date === todayInTimezone(tz);
 
@@ -939,7 +956,7 @@ export function CheckinEditDialog({
           checkout_comments: null,
           checkout_difference_explanation: null,
           checkout_custom_goals_achieved: null,
-        } as any)
+        } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Update"])
         .eq('id', log.id)
         .select('id');
 
@@ -1067,8 +1084,8 @@ export function CheckinEditDialog({
           start_time: t.start_time || null,
           end_time: t.end_time || null,
           subtasks: t.subtasks,
-        })) as any,
-      } as any)
+        })),
+      } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Update"])
       .eq('id', log.id)
       .select('id');
     if (error) throw error;

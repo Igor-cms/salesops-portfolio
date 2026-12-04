@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useMemo, useState } from 'react';
 import { Sparkles, Loader2, RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -32,22 +31,31 @@ export default function MeetingNotes() {
   const handleDriveSync = async () => {
     setIsSyncing(true);
     try {
-      const { data, error } = await supabase.functions.invoke('drive-meeting-sync', {
+      const { data, error } = await supabase.functions.invoke<{
+        results?: {
+          ingested?: number | null;
+          error?: string | null;
+          client?: string | null;
+        }[] | null;
+      }>('drive-meeting-sync', {
         body: filter !== 'all' ? { clientId: filter } : {},
       });
       if (error) throw error;
-      const ingested = (data?.results || []).reduce((acc: number, r: any) => acc + (r.ingested || 0), 0);
-      const reconnect = (data?.results || []).filter((r: any) => r.error?.includes('Reconectar'));
+      const results = data?.results ?? [];
+      const ingested = results.reduce((acc, result) => acc + (result.ingested ?? 0), 0);
+      const reconnect = results.filter((result) => result.error?.includes('Reconectar'));
       if (reconnect.length > 0) {
         toast.warning('Alguns clientes precisam reconectar o Google (escopo Drive).', {
-          description: reconnect.map((r: any) => r.client).join(', '),
+          description: reconnect.map((result) => result.client).join(', '),
         });
       } else {
         toast.success(`Drive sincronizado: ${ingested} reunião(ões) nova(s).`);
       }
       await fetchNotes();
-    } catch (e: any) {
-      toast.error('Falha ao sincronizar Drive', { description: e.message });
+    } catch (error: unknown) {
+      toast.error('Falha ao sincronizar Drive', {
+        description: error instanceof Error ? error.message : undefined,
+      });
     } finally {
       setIsSyncing(false);
     }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Moon, Target, TrendingUp, TrendingDown, Minus, CheckCircle2, Calendar, Users, Activity, Building2, Loader2, ListChecks, Plus, X, AlertTriangle, Zap, ChevronDown, ChevronRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { STD_ATIVIDADES, resolveStdTarget, subGoalIds, sumAchieved } from '@/lib/checkinStdGoals';
 import { parseJsonField } from "@/lib/parseJsonField";
@@ -20,7 +20,6 @@ import {
   applyForecastChange,
   clearForecast,
   deriveTaskStatus,
-  isDevTaskEntry,
   makeSubtask,
   parseForecastHistory,
   parseSubtasks,
@@ -43,6 +42,7 @@ import {
   saveDevMetricEntries,
 } from "@/lib/devMetricSources";
 import { DevMetricAccountsTable } from "@/components/checkin/DevMetricAccountsTable";
+import { parseCheckinJsonRecords } from "./checkinJson";
 
 // Legacy "Reuniões Feitas" custom goal: meetings-done is now computed automatically
 // from the real meeting records (see Goals → "Visão por Período"). The rep must NOT
@@ -60,6 +60,7 @@ interface CustomGoalTarget {
   goal_type: string;
   daily_target: number;
   parent_goal_id?: string | null;
+  parent_std_metric?: string | null;
 }
 
 interface DeveloperTask {
@@ -78,11 +79,17 @@ interface DeveloperTask {
 interface CheckinLog {
   id: string;
   client_id: string;
-  daily_revenue_target: number;
-  daily_meetings_target: number;
-  daily_orders_target: number;
-  custom_goals_targets?: CustomGoalTarget[];
-  priorities?: Array<{ id: string; title: string; selected?: boolean }>;
+  checkin_at: string | null;
+  daily_revenue_target: number | null;
+  daily_meetings_target: number | null;
+  daily_orders_target: number | null;
+  custom_goals_targets?: unknown;
+  priorities?: unknown;
+  checkout_custom_goals_achieved?: unknown;
+}
+
+function isPriorityRecord(value: Record<string, unknown>): value is Record<string, unknown> & { id: string; title: string } {
+  return typeof value.id === "string" && typeof value.title === "string";
 }
 
 interface ClientCheckoutData {
@@ -125,7 +132,7 @@ interface UnifiedCheckoutDialogProps {
     daily_meetings_target: number;
     daily_orders_target: number;
     daily_revenue_target: number;
-    custom_goals_targets: any[];
+    custom_goals_targets: CustomGoalTarget[];
     manager_direction: string | null;
     manager_question: string | null;
   }>;
@@ -175,7 +182,7 @@ export function UnifiedCheckoutDialog({
         .select("role")
         .eq("user_id", userId);
       if (cancelled) return;
-      const roles = (data || []).map((r: any) => r.role);
+      const roles = (data || []).map((roleRow) => roleRow.role);
       setIsSalesRep(roles.includes("sales_rep"));
     })();
     return () => {
@@ -203,9 +210,15 @@ export function UnifiedCheckoutDialog({
       console.error("Error loading pending meetings:", error);
       return [];
     }
-    return (data || []).filter(
-      (m: any) => !m.status || m.status === "scheduled" || m.status === "pending"
-    ) as PendingMeeting[];
+    return (data || [])
+      .filter((meeting) => !meeting.status || meeting.status === "scheduled" || meeting.status === "pending")
+      .map((meeting) => ({
+        id: meeting.id,
+        guest_name: meeting.guest_name,
+        guest_company: meeting.guest_company,
+        scheduled_at: meeting.scheduled_at,
+        client_id: meeting.client_id,
+      }));
   };
 
   useEffect(() => {
@@ -250,18 +263,30 @@ export function UnifiedCheckoutDialog({
         // Sem linha no dia e com metas semeadas: monta um log virtual só para a
         // tela ter contra o que comparar. Ele não está no banco ainda.
         const seed = !logData ? seedTargets?.[client.id] : undefined;
-        const effectiveLog: any = logData ?? (seed ? {
+        const effectiveLog: CheckinLog | null = logData ? {
+          id: logData.id,
+          client_id: logData.client_id,
+          checkin_at: logData.checkin_at,
+          daily_meetings_target: logData.daily_meetings_target,
+          daily_orders_target: logData.daily_orders_target,
+          daily_revenue_target: logData.daily_revenue_target,
+          custom_goals_targets: logData.custom_goals_targets,
+          priorities: logData.priorities,
+          checkout_custom_goals_achieved: logData.checkout_custom_goals_achieved,
+        } : (seed ? {
           id: '',
           client_id: client.id,
+          checkin_at: null,
           daily_meetings_target: seed.daily_meetings_target,
           daily_orders_target: seed.daily_orders_target,
           daily_revenue_target: seed.daily_revenue_target,
           custom_goals_targets: seed.custom_goals_targets,
           priorities: [],
+          checkout_custom_goals_achieved: null,
         } : null);
 
-        const priorities = (effectiveLog?.priorities as any[]) || [];
-        const isDevCheckin = priorities.some((p: any) => p.type === 'dev_task' || 'selected' in p);
+        const priorities = parseCheckinJsonRecords(effectiveLog?.priorities).filter(isPriorityRecord);
+        const isDevCheckin = priorities.some((priority) => priority.type === 'dev_task' || 'selected' in priority);
 
         const actuals = isDevCheckin ? { meetings_scheduled: 0, prospections: 0, activities: 0 } : await fetchActuals(client.id, dateToUse);
 
@@ -276,9 +301,9 @@ export function UnifiedCheckoutDialog({
           .select('id, parent_std_metric')
           .eq('user_id', userId)
           .eq('client_id', client.id)
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .is('deleted_at', null);
-        const activeGoalIds = new Set((activeGoals || []).map((g: any) => g.id));
+        const activeGoalIds = new Set((activeGoals || []).map((goal) => goal.id));
         // A hierarquia vem da config VIVA, não do snapshot: o snapshot perdeu
         // parent_std_metric para "Recalcular" e para a edição do gestor, então
         // nenhum log tem o campo. Ver src/lib/checkinStdGoals.ts.
@@ -289,7 +314,7 @@ export function UnifiedCheckoutDialog({
         if (effectiveLog) {
           // Persist the cleaned list back onto the in-memory log so render, gap
           // detection and submit all read the same reconciled set.
-          (effectiveLog as any).custom_goals_targets = snapshotTargets;
+          effectiveLog.custom_goals_targets = snapshotTargets;
         }
 
         const customGoalsTargets = snapshotTargets
@@ -302,28 +327,29 @@ export function UnifiedCheckoutDialog({
         // Estado já gravado num check-out anterior do mesmo dia. Sem isto,
         // reabrir o check-out apagaria a previsão e seu histórico — e aí trocar
         // o prazo nunca apareceria como edição.
-        const savedById = new Map<string, any>(
-          parseJsonField<any>(effectiveLog?.checkout_custom_goals_achieved)
-            .filter(isDevTaskEntry)
-            .filter((t: any) => t?.id)
-            .map((t: any) => [String(t.id), t]),
+        const savedById = new Map<string, Record<string, unknown>>(
+          parseCheckinJsonRecords(effectiveLog?.checkout_custom_goals_achieved)
+            .filter((task) => typeof task.id === "string")
+            .map((task) => [String(task.id), task]),
         );
 
         // Initialize developer tasks from checkin priorities
         const devTasks: DeveloperTask[] = isDevCheckin
           ? priorities
-              .filter((p: any) => p.type === 'dev_task' || p.selected)
-              .map((p: any) => {
+              .filter((priority) => priority.type === 'dev_task' || Boolean(priority.selected))
+              .map((p) => {
                 const saved = savedById.get(String(p.id));
                 const savedSubs = parseSubtasks(saved?.subtasks);
                 return {
                   id: p.id,
-                  title: saved?.title ?? p.title,
+                  title: typeof saved?.title === "string" ? saved.title : p.title,
                   status: parseTaskStatus(saved?.status),
                   // A previsão vem do check-out se já houve um; senão, da que o
                   // dev definiu de manhã no check-in. Sem esse fallback, a data
                   // sumiria toda tarde e nunca haveria "previsão anterior".
-                  forecast_date: saved?.forecast_date ?? p.forecast_date ?? null,
+                  forecast_date: typeof saved?.forecast_date === "string"
+                    ? saved.forecast_date
+                    : typeof p.forecast_date === "string" ? p.forecast_date : null,
                   forecast_history: parseForecastHistory(
                     saved?.forecast_history ?? p.forecast_history,
                   ),
@@ -339,7 +365,7 @@ export function UnifiedCheckoutDialog({
         newClientsData.set(client.id, {
           clientId: client.id,
           clientName: client.name,
-          checkinLog: effectiveLog as unknown as CheckinLog | null,
+          checkinLog: effectiveLog,
           seeded: !logData && !!seed,
           isDeveloper: isDevCheckin,
           actuals,
@@ -759,7 +785,7 @@ export function UnifiedCheckoutDialog({
           .select('client_id, checkout_time, timezone')
           .eq('user_id', userId)
           .in('client_id', Array.from(clientsData.keys()));
-        (settingsRows || []).forEach((s: any) => checkoutSettings.set(s.client_id, s));
+        (settingsRows || []).forEach((setting) => checkoutSettings.set(setting.client_id, setting));
       }
 
       const resolveCheckoutAt = (clientId: string, checkinAt?: string | null): string => {
@@ -779,7 +805,7 @@ export function UnifiedCheckoutDialog({
       for (const [clientId, clientData] of clientsData) {
         if (!clientData.checkinLog) continue;
 
-        const checkoutAt = resolveCheckoutAt(clientId, (clientData.checkinLog as any).checkin_at);
+        const checkoutAt = resolveCheckoutAt(clientId, clientData.checkinLog.checkin_at);
 
         // A linha nasce neste upsert quando veio de semente. As metas precisam
         // ir junto: gravar só o realizado deixaria meta 0 no banco, e aí
@@ -792,7 +818,7 @@ export function UnifiedCheckoutDialog({
               // Lista já reconciliada contra a configuração ativa (snapshotTargets),
               // e não a semente crua: uma meta desativada entre o carregamento e o
               // salvamento não pode voltar ao banco.
-              custom_goals_targets: (clientData.checkinLog as any)?.custom_goals_targets ?? [],
+              custom_goals_targets: clientData.checkinLog.custom_goals_targets ?? [],
               manager_direction: seedTargets[clientId].manager_direction,
               manager_question: seedTargets[clientId].manager_question,
             }
@@ -809,8 +835,10 @@ export function UnifiedCheckoutDialog({
               checkout_at: checkoutAt,
               checkout_comments: comments || null,
               checkout_difference_explanation: differenceExplanation || null,
-              checkout_custom_goals_achieved: clientData.developerTasks as any,
-            } as any, { onConflict: 'user_id,client_id,log_date' });
+              checkout_custom_goals_achieved: clientData.developerTasks,
+            } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+              onConflict: 'user_id,client_id,log_date',
+            });
 
           if (error) throw error;
         } else {
@@ -838,7 +866,9 @@ export function UnifiedCheckoutDialog({
               checkout_comments: comments || null,
               checkout_difference_explanation: differenceExplanation || null,
               checkout_custom_goals_achieved: customAchieved
-            } as any, { onConflict: 'user_id,client_id,log_date' });
+            } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+              onConflict: 'user_id,client_id,log_date',
+            });
 
           if (error) throw error;
         }
@@ -1472,7 +1502,6 @@ export function UnifiedCheckoutDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    {/* eslint-disable-next-line react/jsx-no-undef */}
     <PendingMeetingsGateDialog
       open={gateOpen}
       onOpenChange={setGateOpen}

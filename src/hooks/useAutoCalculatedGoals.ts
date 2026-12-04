@@ -100,7 +100,7 @@ export function useAutoCalculatedGoals(
         .select('*')
         .eq('user_id', userId)
         .eq('client_id', clientId)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .is('deleted_at', null)
         .order('sort_order', { ascending: true });
 

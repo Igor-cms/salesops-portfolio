@@ -85,7 +85,7 @@ export default function CheckinLogs() {
     const { data } = await supabase
       .from('profiles')
       .select('id, full_name, email')
-      .eq('is_approved', true as any)
+      .eq('is_approved', true)
       .eq('is_active', 'true')
       .in('id', eligibleIds);
 
@@ -96,7 +96,7 @@ export default function CheckinLogs() {
     const { data } = await supabase
       .from('clients')
       .select('id, name')
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .order('name');
     setAllClients(data || []);
   };

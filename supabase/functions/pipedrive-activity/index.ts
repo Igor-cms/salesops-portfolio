@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { mapActivityToRow } from "../_shared/pipedrive.ts";
+import {
+  asPipedriveEntityPayload,
+  isRecord,
+  mapActivityToRow,
+  type PipedriveSupabaseClient,
+} from "../_shared/pipedrive.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -11,13 +16,27 @@ const corsHeaders = {
 // Espelha a activity completa devolvida pela API (inclui pipedrive_update_time,
 // o que faz o trigger da outbox reconhecer o write como vindo do sync e nao
 // re-enfileirar um push). Best-effort: falha aqui nao quebra a operacao.
-// deno-lint-ignore no-explicit-any
-async function mirrorActivityUpsert(supabase: any, clientId: string, activity: any): Promise<void> {
-  if (!activity || activity.id == null) return;
+async function mirrorActivityUpsert(
+  supabase: PipedriveSupabaseClient,
+  clientId: string,
+  activity: unknown,
+): Promise<void> {
+  const payload = asPipedriveEntityPayload(activity);
+  if (!payload) return;
   const { error } = await supabase
     .from("pipedrive_activities")
-    .upsert(mapActivityToRow(activity, clientId), { onConflict: "client_id,pipedrive_id" });
+    .upsert(mapActivityToRow(payload, clientId), { onConflict: "client_id,pipedrive_id" });
   if (error) console.warn("[pipedrive-activity] mirror upsert failed:", error.message);
+}
+
+interface ActivityWritePayload {
+  subject?: string;
+  type?: string;
+  deal_id?: number;
+  done?: number;
+  due_date?: string;
+  due_time?: string;
+  note?: string;
 }
 
 interface ActivityPayload {
@@ -69,7 +88,7 @@ serve(async (req) => {
     const baseUrl = "https://api.pipedrive.com/v1";
 
     let pipedriveResponse: Response;
-    let responseData: any;
+    let responseData: Record<string, unknown>;
 
     switch (action) {
       case "mark_done": {
@@ -106,7 +125,8 @@ serve(async (req) => {
           }
         );
 
-        responseData = await pipedriveResponse.json();
+        const parsedResponse: unknown = await pipedriveResponse.json();
+        responseData = isRecord(parsedResponse) ? parsedResponse : {};
 
         if (!pipedriveResponse.ok || !responseData.success) {
           console.error("Pipedrive API error:", responseData);
@@ -133,7 +153,7 @@ serve(async (req) => {
           );
         }
 
-        const activityPayload: any = {
+        const activityPayload: ActivityWritePayload = {
           subject: data.subject,
           type: data.type,
           deal_id: parseInt(deal_pipedrive_id),
@@ -159,7 +179,8 @@ serve(async (req) => {
           }
         );
 
-        responseData = await pipedriveResponse.json();
+        const parsedResponse: unknown = await pipedriveResponse.json();
+        responseData = isRecord(parsedResponse) ? parsedResponse : {};
 
         if (!pipedriveResponse.ok || !responseData.success) {
           console.error("Pipedrive API error:", responseData);
@@ -169,7 +190,13 @@ serve(async (req) => {
           );
         }
 
-        const newActivity = responseData.data;
+        const newActivity = asPipedriveEntityPayload(responseData.data);
+        if (!newActivity) {
+          return new Response(
+            JSON.stringify({ error: "Pipedrive returned an invalid activity" }),
+            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
 
         // Espelho local com o payload completo devolvido pela API
         await mirrorActivityUpsert(supabase, client_id, newActivity);
@@ -208,7 +235,7 @@ serve(async (req) => {
           );
         }
 
-        const updatePayload: any = {};
+        const updatePayload: ActivityWritePayload = {};
         if (data?.subject !== undefined) updatePayload.subject = data.subject;
         if (data?.type !== undefined) updatePayload.type = data.type;
         if (data?.due_date !== undefined) updatePayload.due_date = data.due_date;
@@ -225,7 +252,8 @@ serve(async (req) => {
           }
         );
 
-        responseData = await pipedriveResponse.json();
+        const parsedResponse: unknown = await pipedriveResponse.json();
+        responseData = isRecord(parsedResponse) ? parsedResponse : {};
 
         if (!pipedriveResponse.ok || !responseData.success) {
           console.error("Pipedrive API error:", responseData);

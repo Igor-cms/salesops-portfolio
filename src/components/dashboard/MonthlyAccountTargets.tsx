@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -100,20 +99,20 @@ function getProgressStatus(
   return                       { status: 'late',      colorClass: 'bg-destructive', expectedPct, paceRatio };
 }
 
-type AccountRow = ReturnType<typeof useMemo> extends never ? never : {
+interface AccountRow {
   id: string; name: string; cycleDay: number | null;
   start: Date; end: Date;
   current: number; target: number; remaining: number; weekTarget: number;
   percentage: number; currency: string; daysLeft: number;
   progress: ReturnType<typeof getProgressStatus>;
-};
+}
 
 export default function MonthlyAccountTargets({ clientsData, formatCurrency }: MonthlyAccountTargetsProps) {
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
   const currentYear  = now.getFullYear();
 
-  const [selectedAccount, setSelectedAccount] = useState<any | null>(null);
+  const [selectedAccount, setSelectedAccount] = useState<AccountRow | null>(null);
 
   // As contas vêm do banco, não de uma lista fixa no código. Antes eram três
   // ids escritos à mão aqui — a Summit existia e nunca apareceu, e todo
@@ -415,7 +414,7 @@ export default function MonthlyAccountTargets({ clientsData, formatCurrency }: M
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {dealDetails.map((deal: any) => (
+                  {dealDetails.map((deal) => (
                     <TableRow key={deal.id}>
                       <TableCell className="font-medium">{deal.organization_name || '—'}</TableCell>
                       <TableCell className="max-w-[200px] truncate">{deal.title || '—'}</TableCell>

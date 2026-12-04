@@ -1,5 +1,100 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+type Table<Row, Insert, Update> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
+type DriveClient = {
+  id: string;
+  name: string;
+  is_active: boolean | null;
+  google_calendar_access_token: string | null;
+  google_calendar_email: string | null;
+  google_calendar_expires_at: string | null;
+  google_calendar_refresh_token: string | null;
+  last_drive_recordings_sync: string | null;
+};
+
+type MeetingNoteInsert = {
+  client_id: string;
+  meeting_id: null;
+  source: 'google_meet';
+  title: string;
+  guest_company: null;
+  raw_text: string;
+  summary: string | null;
+  drive_file_id: string;
+  recording_url: string | null;
+  occurred_at: string;
+  status: string;
+};
+
+type MeetingNoteRow = {
+  id: string;
+  client_id: string;
+  drive_file_id: string | null;
+};
+
+type MeetingActionItemInsert = {
+  note_id: string;
+  client_id: string;
+  title: string;
+  description: string | null;
+  suggested_priority: string;
+  status: 'proposed';
+};
+
+type UnmatchedDriveNoteInsert = {
+  drive_file_id: string;
+  file_name: string;
+  parsed_title: string;
+  occurred_at: string;
+  reason: string;
+  drive_email: string | null;
+  web_view_link: string | null;
+  last_seen_at: string;
+};
+
+type DriveSyncDatabase = {
+  public: {
+    Tables: {
+      clients: Table<DriveClient, Partial<DriveClient>, Partial<DriveClient>>;
+      meeting_notes: Table<MeetingNoteRow, MeetingNoteInsert, Partial<MeetingNoteInsert>>;
+      meeting_action_items: Table<
+        { id: string; note_id: string; client_id: string },
+        MeetingActionItemInsert,
+        Partial<MeetingActionItemInsert>
+      >;
+      drive_notes_unmatched: Table<
+        { drive_file_id: string },
+        UnmatchedDriveNoteInsert,
+        Partial<UnmatchedDriveNoteInsert>
+      >;
+    };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+type DriveSyncClient = SupabaseClient<DriveSyncDatabase>;
+
+type Account = { id: string; name: string; key: string };
+type DriveFile = { id: string; name: string; webViewLink?: string | null };
+type ActionItem = { title: string; description?: string | null; priority?: string | null };
+type ScanResult = {
+  drive: string;
+  ingested: number;
+  skipped: number;
+  skippedReasons: Record<string, number>;
+  stoppedEarly?: boolean;
+};
+type DriveResult = ScanResult | { drive: string; skipped_run: string };
 
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID');
 const GOOGLE_CLIENT_SECRET = Deno.env.get('GOOGLE_CLIENT_SECRET');
@@ -14,9 +109,27 @@ const corsHeaders = {
 const FIRST_RUN_LOOKBACK_DAYS = 30;
 const MIN_NOTE_TEXT_LEN = 40;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isDriveFile(value: unknown): value is DriveFile {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.name === 'string'
+    && (value.webViewLink === undefined || value.webViewLink === null || typeof value.webViewLink === 'string');
+}
+
+function isActionItem(value: unknown): value is ActionItem {
+  return isRecord(value)
+    && typeof value.title === 'string'
+    && (value.description === undefined || value.description === null || typeof value.description === 'string')
+    && (value.priority === undefined || value.priority === null || typeof value.priority === 'string');
+}
+
 // Normaliza p/ casar nome de conta no título: minúsculo, sem acento, sem
 // apóstrofo (Summit = Summit), pontuação vira espaço.
-function norm(s: any): string {
+function norm(s: string): string {
   return (s || '').toString().toLowerCase()
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
@@ -42,23 +155,32 @@ function geminiHasNoContent(text: string): boolean {
     && !/###\s*Next steps[\s\S]*?\[/i.test(text);
 }
 
-async function refreshClientToken(supabase: any, client: any): Promise<string> {
+async function refreshClientToken(supabase: DriveSyncClient, client: DriveClient): Promise<string> {
   const expiresAt = client.google_calendar_expires_at ? new Date(client.google_calendar_expires_at).getTime() : 0;
   if (client.google_calendar_access_token && expiresAt > Date.now() + 60_000) {
     return client.google_calendar_access_token;
   }
+  const refreshToken = client.google_calendar_refresh_token;
+  if (!refreshToken) throw new Error('Google refresh token is not configured');
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID!,
       client_secret: GOOGLE_CLIENT_SECRET!,
-      refresh_token: client.google_calendar_refresh_token,
+      refresh_token: refreshToken,
       grant_type: 'refresh_token',
     }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(`Token refresh failed: ${data.error_description || data.error || res.status}`);
+  const response: unknown = await res.json();
+  const data = isRecord(response) ? response : {};
+  if (!res.ok) {
+    const detail = data.error_description || data.error || res.status;
+    throw new Error(`Token refresh failed: ${String(detail)}`);
+  }
+  if (typeof data.access_token !== 'string' || typeof data.expires_in !== 'number') {
+    throw new Error('Token refresh returned an invalid response');
+  }
   const newExpiry = new Date(Date.now() + data.expires_in * 1000).toISOString();
   await supabase.from('clients')
     .update({ google_calendar_access_token: data.access_token, google_calendar_expires_at: newExpiry })
@@ -66,7 +188,14 @@ async function refreshClientToken(supabase: any, client: any): Promise<string> {
   return data.access_token;
 }
 
-async function driveList(token: string, q: string): Promise<any[]> {
+class DriveApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'DriveApiError';
+  }
+}
+
+async function driveList(token: string, q: string): Promise<DriveFile[]> {
   const url = new URL('https://www.googleapis.com/drive/v3/files');
   url.searchParams.set('q', q);
   url.searchParams.set('fields', 'files(id,name,mimeType,createdTime,modifiedTime,webViewLink)');
@@ -77,11 +206,11 @@ async function driveList(token: string, q: string): Promise<any[]> {
   const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) {
     const body = await res.text();
-    const err: any = new Error(`Drive list error ${res.status}: ${body}`);
-    err.status = res.status;
-    throw err;
+    throw new DriveApiError(`Drive list error ${res.status}: ${body}`, res.status);
   }
-  return (await res.json()).files || [];
+  const response: unknown = await res.json();
+  if (!isRecord(response) || !Array.isArray(response.files)) return [];
+  return response.files.filter(isDriveFile);
 }
 
 async function exportDocText(token: string, fileId: string): Promise<string> {
@@ -93,22 +222,35 @@ async function exportDocText(token: string, fileId: string): Promise<string> {
   return (await res.text()).trim();
 }
 
-async function summarize(rawText: string, clientName: string): Promise<{ summary: string; actionItems: any[] }> {
+async function summarize(rawText: string, clientName: string): Promise<{ summary: string; actionItems: ActionItem[] }> {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/meeting-summarize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` },
     body: JSON.stringify({ rawText, source: 'google_meet', clientName }),
   });
-  const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `summarize failed ${res.status}`);
-  return { summary: data.summary || '', actionItems: data.actionItems || [] };
+  const response: unknown = await res.json();
+  const data = isRecord(response) ? response : {};
+  if (!res.ok || data.error) {
+    const detail = typeof data.error === 'string' ? data.error : `summarize failed ${res.status}`;
+    throw new Error(detail);
+  }
+  return {
+    summary: typeof data.summary === 'string' ? data.summary : '',
+    actionItems: Array.isArray(data.actionItems) ? data.actionItems.filter(isActionItem) : [],
+  };
 }
 
 // Varre UM Drive (uma conta conectada) e distribui as notas por conta via título.
 // `registrarNaoAssociadas` fica falso quando a varredura foi limitada a uma
 // conta: ali "não casou" só quer dizer "não é dessa conta", e registrar isso
 // encheria a tela de avisos falsos.
-async function scanDrive(supabase: any, client: any, matchAccounts: (title: string) => any[], deadline: number, registrarNaoAssociadas = true): Promise<any> {
+async function scanDrive(
+  supabase: DriveSyncClient,
+  client: DriveClient,
+  matchAccounts: (title: string) => Account[],
+  deadline: number,
+  registrarNaoAssociadas = true,
+): Promise<ScanResult> {
   const token = await refreshClientToken(supabase, client);
   const since = client.last_drive_recordings_sync
     ? new Date(client.last_drive_recordings_sync).toISOString()
@@ -157,8 +299,8 @@ async function scanDrive(supabase: any, client: any, matchAccounts: (title: stri
     // Idempotência por (arquivo, conta): só processa contas que ainda não têm a nota.
     const { data: existing } = await supabase
       .from('meeting_notes').select('client_id').eq('drive_file_id', doc.id);
-    const existingSet = new Set((existing || []).map((r: any) => r.client_id));
-    const targets = matched.filter((a: any) => !existingSet.has(a.id));
+    const existingSet = new Set((existing || []).map((row) => row.client_id));
+    const targets = matched.filter((account) => !existingSet.has(account.id));
     if (targets.length === 0) { bump('já processado'); continue; }
 
     const text = await exportDocText(token, doc.id);
@@ -169,10 +311,10 @@ async function scanDrive(supabase: any, client: any, matchAccounts: (title: stri
 
     // Resume UMA vez; a mesma nota/atividades vão para cada conta citada.
     let summary: string | null = null;
-    let items: any[] = [];
+    let items: ActionItem[] = [];
     let status = 'pending';
     try {
-      const ai = await summarize(text, targets.map((a: any) => a.name).join(', '));
+      const ai = await summarize(text, targets.map((account) => account.name).join(', '));
       summary = ai.summary || null;
       items = ai.actionItems || [];
       status = 'summarized';
@@ -201,14 +343,14 @@ async function scanDrive(supabase: any, client: any, matchAccounts: (title: stri
       if (insErr) continue; // corrida com índice único → ignora
 
       const rows = (items || [])
-        .filter((it: any) => it.title)
-        .map((it: any) => ({
+        .filter((item) => item.title)
+        .map((item) => ({
           note_id: note.id,
           client_id: acc.id,
-          title: it.title,
-          description: it.description || null,
-          suggested_priority: it.priority || 'medium',
-          status: 'proposed',
+          title: item.title,
+          description: item.description || null,
+          suggested_priority: item.priority || 'medium',
+          status: 'proposed' as const,
         }));
       if (rows.length > 0) await supabase.from('meeting_action_items').insert(rows);
       ingested++;
@@ -236,37 +378,43 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const supabase = createClient<DriveSyncDatabase>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
     // Body opcional { clientId }: limita a atribuição a essa conta (ainda varre o Drive todo).
     let onlyClientId: string | undefined;
-    try { onlyClientId = (await req.json())?.clientId; } catch { /* sem corpo */ }
+    try {
+      const body: unknown = await req.json();
+      if (isRecord(body) && typeof body.clientId === 'string') onlyClientId = body.clientId;
+    } catch { /* sem corpo */ }
 
-    const { data: allClients, error } = await supabase.from('clients').select('*').eq('is_active', true);
+    const { data: allClients, error } = await supabase
+      .from('clients')
+      .select('id, name, is_active, google_calendar_access_token, google_calendar_email, google_calendar_expires_at, google_calendar_refresh_token, last_drive_recordings_sync')
+      .eq('is_active', true);
     if (error) throw new Error(`Falha ao buscar clientes: ${error.message || JSON.stringify(error)}`);
 
     // Índice de contas (todos os clientes ativos) p/ casar o título.
     const accounts = (allClients || [])
-      .map((c: any) => ({ id: c.id, name: c.name, key: norm(c.name) }))
-      .filter((a: any) => a.key);
-    const salesops = accounts.find((a: any) => a.key === 'salesops');
+      .map((client) => ({ id: client.id, name: client.name, key: norm(client.name) }))
+      .filter((account) => account.key);
+    const salesops = accounts.find((account) => account.key === 'salesops');
 
-    const matchAccounts = (title: string): any[] => {
+    const matchAccounts = (title: string): Account[] => {
       const t = norm(title);
       // SalesOps é a agência: só conta quando NENHUMA outra conta aparece no título.
-      let matched = accounts.filter((a: any) => a.key !== 'salesops' && titleHasName(t, a.key));
+      let matched = accounts.filter((account) => account.key !== 'salesops' && titleHasName(t, account.key));
       if (matched.length === 0 && salesops && titleHasName(t, 'salesops')) matched = [salesops];
-      if (onlyClientId) matched = matched.filter((a: any) => a.id === onlyClientId);
+      if (onlyClientId) matched = matched.filter((account) => account.id === onlyClientId);
       return matched;
     };
 
     // Drives a varrer = clientes com refresh token, deduplicados por e-mail
     // (todas as reuniões caem em um Drive só — o do dono da conta conectada).
     const scanClients = (allClients || [])
-      .filter((c: any) => c.google_calendar_refresh_token)
-      .sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
+      .filter((client) => client.google_calendar_refresh_token)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const seenEmails = new Set<string>();
-    const results: any[] = [];
+    const results: DriveResult[] = [];
     // Para com folga antes do teto de 150s da edge function.
     const deadline = Date.now() + 120_000;
 
@@ -277,9 +425,9 @@ serve(async (req) => {
       if (Date.now() > deadline) { results.push({ drive: email || client.name, skipped_run: 'tempo esgotado' }); continue; }
       try {
         results.push(await scanDrive(supabase, client, matchAccounts, deadline, !onlyClientId));
-      } catch (e: any) {
-        const status = e?.status;
-        const detail = e?.message || String(e);
+      } catch (e: unknown) {
+        const status = e instanceof DriveApiError ? e.status : undefined;
+        const detail = e instanceof Error ? e.message : String(e);
         console.error(`[drive-sync] Drive ${email || client.name} falhou:`, detail);
         results.push({
           drive: email || client.name,
@@ -294,7 +442,7 @@ serve(async (req) => {
     }
 
     // incomplete = ainda há reuniões para processar (rode de novo / aguarde o cron).
-    const incomplete = results.some((r: any) => r.stoppedEarly || r.skipped_run);
+    const incomplete = results.some((result) => 'skipped_run' in result || result.stoppedEarly === true);
     return new Response(JSON.stringify({ drives: results.length, incomplete, results }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

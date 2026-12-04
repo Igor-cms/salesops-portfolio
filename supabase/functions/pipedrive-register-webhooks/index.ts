@@ -16,7 +16,12 @@
 // webhook é por-conta; é o que esta função automatiza.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, fetchWithRetry } from '../_shared/pipedrive.ts';
+import {
+  corsHeaders,
+  fetchWithRetry,
+  isRecord,
+  type PipedriveSupabaseClient,
+} from '../_shared/pipedrive.ts';
 
 const WEBHOOK_OBJECTS = ['deal', 'person', 'organization', 'note', 'activity'];
 
@@ -28,8 +33,7 @@ interface ClientRow {
 }
 
 async function registerForClient(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   supabaseUrl: string,
   client: ClientRow,
 ): Promise<{ clientId: string; subscriptionUrl: string; webhooks: { object: string; status: string; error?: string }[] }> {
@@ -58,9 +62,10 @@ async function registerForClient(
   const { response: listResp } = await fetchWithRetry(
     `https://api.pipedrive.com/v1/webhooks?api_token=${apiKey}`,
   );
-  const listData = await listResp.json();
-  // deno-lint-ignore no-explicit-any
-  const existing = (listData?.data ?? []) as any[];
+  const listData: unknown = await listResp.json();
+  const existing = isRecord(listData) && Array.isArray(listData.data)
+    ? listData.data.filter(isRecord)
+    : [];
 
   // 3. Cria o que falta.
   const webhooks: { object: string; status: string; error?: string }[] = [];
@@ -87,11 +92,16 @@ async function registerForClient(
           version: '2.0',
         }),
       });
-      const data = await resp.json().catch(() => ({}));
+      const parsedResponse: unknown = await resp.json().catch(() => null);
+      const data = isRecord(parsedResponse) ? parsedResponse : {};
       webhooks.push(
         resp.ok && data?.success !== false
           ? { object, status: 'created' }
-          : { object, status: 'failed', error: data?.error ?? `HTTP ${resp.status}` },
+          : {
+              object,
+              status: 'failed',
+              error: typeof data.error === 'string' ? data.error : `HTTP ${resp.status}`,
+            },
       );
     } catch (err) {
       webhooks.push({ object, status: 'failed', error: err instanceof Error ? err.message : String(err) });

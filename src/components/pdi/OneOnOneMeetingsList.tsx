@@ -46,7 +46,7 @@ export function OneOnOneMeetingsList({ pdiId, canEdit, currentUserId }: OneOnOne
   const fetchMeetings = async () => {
     setLoading(true);
     const { data, error } = await supabase
-      .from("pdi_one_on_one_meetings" as any)
+      .from("pdi_one_on_one_meetings")
       .select("*")
       .eq("pdi_id", pdiId)
       .order("meeting_date", { ascending: false });
@@ -54,7 +54,7 @@ export function OneOnOneMeetingsList({ pdiId, canEdit, currentUserId }: OneOnOne
     if (error) {
       console.error("Error fetching meetings:", error);
     } else {
-      const meetingsData = (data || []) as unknown as Meeting[];
+      const meetingsData = data || [];
       setMeetings(meetingsData);
       // Auto-open the most recent one
       if (meetingsData.length > 0) {
@@ -98,12 +98,12 @@ export function OneOnOneMeetingsList({ pdiId, canEdit, currentUserId }: OneOnOne
 
     if (editingMeeting) {
       const { error } = await supabase
-        .from("pdi_one_on_one_meetings" as any)
+        .from("pdi_one_on_one_meetings")
         .update({
           meeting_date: formData.meeting_date,
           notes: formData.notes || null,
           next_steps: formData.next_steps || null,
-        } as any)
+        })
         .eq("id", editingMeeting.id);
 
       if (error) {
@@ -113,14 +113,14 @@ export function OneOnOneMeetingsList({ pdiId, canEdit, currentUserId }: OneOnOne
       }
     } else {
       const { error } = await supabase
-        .from("pdi_one_on_one_meetings" as any)
+        .from("pdi_one_on_one_meetings")
         .insert({
           pdi_id: pdiId,
           meeting_date: formData.meeting_date,
           notes: formData.notes || null,
           next_steps: formData.next_steps || null,
           created_by: currentUserId,
-        } as any);
+        });
 
       if (error) {
         toast({ title: "Erro ao criar encontro", variant: "destructive" });
@@ -137,7 +137,7 @@ export function OneOnOneMeetingsList({ pdiId, canEdit, currentUserId }: OneOnOne
 
   const handleDelete = async (id: string) => {
     const { error } = await supabase
-      .from("pdi_one_on_one_meetings" as any)
+      .from("pdi_one_on_one_meetings")
       .delete()
       .eq("id", id);
 

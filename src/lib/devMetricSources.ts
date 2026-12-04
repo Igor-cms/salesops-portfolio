@@ -28,10 +28,10 @@
 
 import { supabase } from '@/integrations/supabase/client';
 import { parseJsonField } from '@/lib/parseJsonField';
+import type { Database } from '@/integrations/supabase/types';
 
-// src/integrations/supabase/types.ts é GERADO e ainda não conhece
-// developer_metrics / developer_metric_entries. Acesso destipado isolado aqui.
-const db = supabase as unknown as { from: (table: string) => any };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export type DevMetricSource =
   | 'leads_validated'
@@ -156,9 +156,10 @@ export async function resolveDevMetrics(
     // Fonte externa pode cair (planilha sem acesso, Google fora do ar). Nesse
     // caso a métrica fica DE FORA do mapa e a UI diz "não foi possível
     // calcular" — melhor que mostrar zero e o dev assinar um número falso.
-    if (!error && data && !data.error && Array.isArray(data.contas)) {
+    const response: unknown = data;
+    if (!error && isRecord(response) && !response.error && Array.isArray(response.contas)) {
       // A ordem vem pronta da função (maior meta primeiro); não reordenamos.
-      const contas: LeadAccountVM[] = (data.contas as Record<string, unknown>[]).map((c) => ({
+      const contas: LeadAccountVM[] = response.contas.filter(isRecord).map((c) => ({
         conta: String(c.conta ?? ''),
         validados: Number(c.validados) || 0,
         meta: Number(c.meta) || 0,
@@ -187,14 +188,14 @@ export async function resolveDevMetrics(
       .not('checkout_at', 'is', null);
 
     if (!error) {
-      const rows = (data ?? []) as Record<string, unknown>[];
-      const userIds = [...new Set(rows.map((r) => String(r.user_id)))];
+      const rows = data ?? [];
+      const userIds = [...new Set(rows.map((r) => r.user_id))];
       if (userIds.length > 0) {
         const { data: profs } = await supabase
           .from('profiles')
           .select('id, full_name, email')
           .in('id', userIds);
-        addName((profs ?? []) as never);
+        addName(profs ?? []);
       }
 
       const bot = new Map<string, number>();
@@ -204,18 +205,15 @@ export async function resolveDevMetrics(
       for (const r of rows) {
         const uid = String(r.user_id);
 
-        const goals = parseJsonField<{
-          id?: string;
-          goal_name?: string;
-          achieved?: unknown;
-          status?: unknown;
-        }>(r.checkout_custom_goals_achieved);
+        const goals = parseJsonField<unknown>(r.checkout_custom_goals_achieved);
 
-        for (const g of goals) {
+        for (const item of goals) {
           // Itens com `status` são tarefas de developer, não meta numérica.
-          if (!g || typeof g !== 'object' || 'status' in g) continue;
-          const value = Number(g.achieved) || 0;
-          if (isBotLeadGoal(g.goal_name)) bump(bot, uid, value);
+          if (!isRecord(item) || 'status' in item) continue;
+          const value = Number(item.achieved) || 0;
+          if (typeof item.goal_name === 'string' && isBotLeadGoal(item.goal_name)) {
+            bump(bot, uid, value);
+          }
         }
 
         bump(meetings, uid, Number(r.checkout_meetings_achieved) || 0);
@@ -236,10 +234,10 @@ export async function resolveDevMetrics(
       .lte('scheduled_at', `${dateISO}T23:59:59`);
 
     if (!error) {
-      const rows = (data ?? []) as Record<string, unknown>[];
+      const rows = data ?? [];
       const perUser = new Map<string, number>();
       for (const r of rows) {
-        const uid = r.scheduled_by_user_id ? String(r.scheduled_by_user_id) : 'sem-responsavel';
+        const uid = r.scheduled_by_user_id || 'sem-responsavel';
         perUser.set(uid, (perUser.get(uid) ?? 0) + 1);
       }
       const ids = [...perUser.keys()].filter((id) => id !== 'sem-responsavel');
@@ -248,7 +246,7 @@ export async function resolveDevMetrics(
           .from('profiles')
           .select('id, full_name, email')
           .in('id', ids);
-        addName((profs ?? []) as never);
+        addName(profs ?? []);
       }
       nameOf.set('sem-responsavel', 'Sem responsável');
       out.set('meetings_no_show', build(perUser));
@@ -270,6 +268,14 @@ export interface DevMetric {
   sort_order: number;
 }
 
+type DevMetricSourceRow = Database['public']['Tables']['developer_metrics']['Row'] & {
+  metric_source: DevMetricSource;
+};
+
+function isDevMetricRow(row: Database['public']['Tables']['developer_metrics']['Row']): row is DevMetricSourceRow {
+  return isDevMetricSource(row.metric_source);
+}
+
 export interface DevMetricDay extends DevMetric {
   /** Meta definida no check-in do dia. null = só acompanhamento. */
   target: number | null;
@@ -286,7 +292,7 @@ export function devMetricLabel(m: { metric_source: DevMetricSource }): string {
 }
 
 export async function loadDevMetrics(userId: string): Promise<DevMetric[]> {
-  const { data, error } = await db
+  const { data, error } = await supabase
     .from('developer_metrics')
     .select('id, metric_source, daily_target, sort_order')
     .eq('user_id', userId)
@@ -294,27 +300,26 @@ export async function loadDevMetrics(userId: string): Promise<DevMetric[]> {
     .order('sort_order', { ascending: true });
   if (error) throw error;
   return (data ?? [])
-    .filter((m: Record<string, unknown>) => isDevMetricSource(m.metric_source))
-    .map((m: Record<string, unknown>) => ({
-      id: String(m.id),
-      metric_source: m.metric_source as DevMetricSource,
-      daily_target:
-        m.daily_target === null || m.daily_target === undefined ? null : Number(m.daily_target),
-      sort_order: Number(m.sort_order ?? 0),
+    .filter(isDevMetricRow)
+    .map((m) => ({
+      id: m.id,
+      metric_source: m.metric_source,
+      daily_target: m.daily_target,
+      sort_order: m.sort_order,
     }));
 }
 
 /** Metas do dia já gravadas (check-in), por id de métrica. */
 async function loadDayTargets(userId: string, dateISO: string): Promise<Map<string, number | null>> {
-  const { data } = await db
+  const { data } = await supabase
     .from('developer_metric_entries')
     .select('metric_id, target')
     .eq('user_id', userId)
     .eq('log_date', dateISO);
   return new Map(
-    (data ?? []).map((e: Record<string, unknown>): [string, number | null] => [
-      String(e.metric_id),
-      e.target === null || e.target === undefined ? null : Number(e.target),
+    (data ?? []).map((entry): [string, number | null] => [
+      entry.metric_id,
+      entry.target,
     ]),
   );
 }
@@ -363,7 +368,7 @@ export async function saveDevMetricTargets(
   rows: Array<{ metricId: string; target: number | null }>,
 ): Promise<void> {
   if (rows.length === 0) return;
-  const { error } = await db.from('developer_metric_entries').upsert(
+  const { error } = await supabase.from('developer_metric_entries').upsert(
     rows.map((r) => ({
       metric_id: r.metricId,
       user_id: userId,
@@ -385,7 +390,7 @@ export async function saveDevMetricEntries(
   values: Array<{ metricId: string; value: number; target: number | null }>,
 ): Promise<void> {
   if (values.length === 0) return;
-  const { error } = await db.from('developer_metric_entries').upsert(
+  const { error } = await supabase.from('developer_metric_entries').upsert(
     values.map((v) => ({
       metric_id: v.metricId,
       user_id: userId,
@@ -401,7 +406,7 @@ export async function saveDevMetricEntries(
 /** Desativa métricas removidas na configuração (mantém o histórico). */
 export async function deactivateDevMetrics(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const { error } = await db.from('developer_metrics').update({ is_active: false }).in('id', ids);
+  const { error } = await supabase.from('developer_metrics').update({ is_active: false }).in('id', ids);
   if (error) throw error;
 }
 
@@ -412,7 +417,7 @@ export async function saveDevMetrics(
 ): Promise<void> {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    const payload: Record<string, unknown> = {
+    const payload: Database['public']['Tables']['developer_metrics']['Insert'] = {
       user_id: userId,
       // `name` continua na tabela como rótulo histórico; a UI usa o catálogo.
       name: metricMeta(r.metric_source)?.label ?? null,
@@ -422,7 +427,7 @@ export async function saveDevMetrics(
       is_active: true,
     };
     if (r.id) payload.id = r.id;
-    const { error } = await db.from('developer_metrics').upsert(payload, { onConflict: 'id' });
+    const { error } = await supabase.from('developer_metrics').upsert(payload, { onConflict: 'id' });
     if (error) throw error;
   }
 }

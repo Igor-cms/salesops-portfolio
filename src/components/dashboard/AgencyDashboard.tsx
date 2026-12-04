@@ -336,7 +336,7 @@ export default function AgencyDashboard({ clientsData }: AgencyDashboardProps) {
       const chartMonthStart = startOfMonth(monthDate);
       const chartMonthEnd = endOfMonth(monthDate);
       
-      const entry: Record<string, any> = { month: monthName };
+      const entry: Record<string, string | number> = { month: monthName };
       
       // For each managed client, calculate commission for this month
       managedClientIds.forEach(clientId => {

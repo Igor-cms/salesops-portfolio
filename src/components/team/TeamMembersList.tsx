@@ -130,10 +130,12 @@ export function TeamMembersList({
           comparison = a.email.localeCompare(b.email);
           break;
         case "role":
+          {
           const roleA = a.roles.includes("owner") ? 0 : a.roles.includes("manager") ? 1 : 2;
           const roleB = b.roles.includes("owner") ? 0 : b.roles.includes("manager") ? 1 : 2;
           comparison = roleA - roleB;
           break;
+          }
         case "calendar":
           comparison = (a.is_calendar_connected ? 1 : 0) - (b.is_calendar_connected ? 1 : 0);
           break;

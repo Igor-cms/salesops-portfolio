@@ -110,6 +110,19 @@ import {
   isLegacyCommissionMonth,
 } from '@/lib/commissionCheck';
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return 'Erro desconhecido';
+}
+
 /**
  * Valor que pode ter sido ajustado à mão pelo Financeiro.
  *
@@ -251,18 +264,20 @@ export default function Commissions() {
 
       toast({ title: 'Regra removida' });
       refetch();
-    } catch (error: any) {
-      toast({ title: 'Erro', description: error.message, variant: 'destructive' });
+    } catch (error: unknown) {
+      toast({ title: 'Erro', description: getErrorMessage(error), variant: 'destructive' });
     }
   };
 
   const handleEditRule = (rule: CommissionRule) => {
-    const parseIds = (v: any): string[] => {
-      if (Array.isArray(v)) return v;
+    const parseIds = (v: unknown): string[] => {
+      if (Array.isArray(v)) return v.filter((id): id is string => typeof id === 'string');
       if (typeof v === 'string' && v.length > 0) {
         try {
-          const parsed = JSON.parse(v);
-          return Array.isArray(parsed) ? parsed : [];
+          const parsed: unknown = JSON.parse(v);
+          return Array.isArray(parsed)
+            ? parsed.filter((id): id is string => typeof id === 'string')
+            : [];
         } catch {
           return v.split(',').map((s) => s.trim()).filter(Boolean);
         }
@@ -306,17 +321,17 @@ export default function Commissions() {
         rule_type: newRule.rule_type,
         scope: newRule.scope,
         activity_type: resolvedActivityType,
-        fixed_amount: isActivityType && newRule.fixed_amount ? parseFloat(newRule.fixed_amount) : null,
+        fixed_amount: isActivityType && newRule.fixed_amount ? newRule.fixed_amount : null,
         percentage: isPercentageType && newRule.percentage ? parseFloat(newRule.percentage) : null,
         bonus_amount: isBonusType && newRule.bonus_amount ? parseFloat(newRule.bonus_amount) : null,
         bonus_threshold: isBonusType && newRule.bonus_threshold ? parseFloat(newRule.bonus_threshold) : null,
         target_user_ids: newRule.scope === 'specific_user' && newRule.target_user_ids.length > 0
-          ? newRule.target_user_ids
+          ? JSON.stringify(newRule.target_user_ids)
           : null,
         user_id: null, // Deprecated, kept for backward compatibility
-        target_role: newRule.scope === 'specific_role' && newRule.target_role ? newRule.target_role as any : null,
+        target_role: newRule.scope === 'specific_role' && newRule.target_role ? newRule.target_role : null,
         product_type: newRule.product_type || null,
-        excluded_user_ids: newRule.excluded_user_ids.length > 0 ? newRule.excluded_user_ids : null,
+        excluded_user_ids: newRule.excluded_user_ids.length > 0 ? JSON.stringify(newRule.excluded_user_ids) : null,
         is_active: true,
       };
 
@@ -324,14 +339,14 @@ export default function Commissions() {
         // Update existing rule
         const { error } = await supabase
           .from('commission_rules')
-          .update(ruleData as any)
+          .update(ruleData)
           .eq('id', editingRule.id);
 
         if (error) throw error;
         toast({ title: 'Regra atualizada', description: 'Regra de comissão atualizada com sucesso.' });
       } else {
         // Create new rule
-        const { error } = await supabase.from('commission_rules').insert(ruleData as any);
+        const { error } = await supabase.from('commission_rules').insert(ruleData);
         if (error) throw error;
         toast({ title: 'Regra adicionada', description: 'Regra de comissão criada com sucesso.' });
       }
@@ -340,8 +355,8 @@ export default function Commissions() {
       setEditingRule(null);
       setNewRule(EMPTY_RULE);
       refetch();
-    } catch (error: any) {
-      toast({ title: 'Erro', description: error.message, variant: 'destructive' });
+    } catch (error: unknown) {
+      toast({ title: 'Erro', description: getErrorMessage(error), variant: 'destructive' });
     } finally {
       setIsSubmitting(false);
     }

@@ -1,5 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { fetchPipedriveLabelOptions, upsertLabelDictionary } from '../_shared/pipedrive.ts';
+import {
+  fetchPipedriveLabelOptions,
+  upsertLabelDictionary,
+  type PipedriveSupabaseClient,
+} from '../_shared/pipedrive.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -69,8 +73,7 @@ async function fetchPipedriveStages(apiKey: string, pipelineId: string | null): 
 // contagem e so informativa para a UI — nao justifica gastar cota da API
 // (/deals/summary custava 1 chamada de lista por clique de sync).
 async function fetchDealSummaryByStage(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   pipelineId: string | null,
 ): Promise<DealSummary[]> {
@@ -260,10 +263,10 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Quick sync error:', error);
     return new Response(
-      JSON.stringify({ success: false, error: error.message }),
+      JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

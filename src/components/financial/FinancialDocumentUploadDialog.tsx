@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from '@/hooks/use-toast';
+import { getErrorMessage } from './financialDatabase';
 
 interface Profile {
   id: string;
@@ -39,7 +40,7 @@ interface FinancialDocumentUploadDialogProps {
   onOpenChange: (open: boolean) => void;
   profiles: Profile[];
   clients: Client[];
-  defaultType: 'nota_fiscal' | 'contrato_trabalho' | 'invoice' | 'recibo' | 'outros' | 'comprovante_pagamento';
+  defaultType: FinancialDocumentType;
   onSuccess: () => void;
   // Pre-fill props for opening from requirements panel
   prefillEntityType?: 'client' | 'employee';
@@ -54,7 +55,13 @@ const DOC_TYPES = [
   { value: 'invoice', label: 'Invoice' },
   { value: 'recibo', label: 'Recibo' },
   { value: 'outros', label: 'Outros' },
-];
+] as const;
+
+export type FinancialDocumentType = typeof DOC_TYPES[number]['value'];
+
+export function isFinancialDocumentType(value: string): value is FinancialDocumentType {
+  return DOC_TYPES.some((type) => type.value === value);
+}
 
 export function FinancialDocumentUploadDialog({
   open,
@@ -185,10 +192,10 @@ export function FinancialDocumentUploadDialog({
 
       onOpenChange(false);
       onSuccess();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao enviar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -276,7 +283,11 @@ export function FinancialDocumentUploadDialog({
             <Label>Tipo de Documento</Label>
             <Select
               value={formData.type}
-              onValueChange={(value) => setFormData(prev => ({ ...prev, type: value as any }))}
+              onValueChange={(value) => {
+                if (isFinancialDocumentType(value)) {
+                  setFormData(prev => ({ ...prev, type: value }));
+                }
+              }}
             >
               <SelectTrigger>
                 <SelectValue />

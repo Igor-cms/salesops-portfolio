@@ -31,6 +31,19 @@ interface PendingApprovalsListProps {
   onApprovalComplete?: () => void;
 }
 
+function errorMessage(error: unknown): string | undefined {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return undefined;
+}
+
 export function PendingApprovalsList({ onApprovalComplete }: PendingApprovalsListProps) {
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -117,9 +130,9 @@ export function PendingApprovalsList({ onApprovalComplete }: PendingApprovalsLis
       toast.success("Usuário aprovado com sucesso");
       fetchData();
       onApprovalComplete?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error approving user:", error);
-      toast.error(error?.message || "Erro ao aprovar usuário");
+      toast.error(errorMessage(error) || "Erro ao aprovar usuário");
     } finally {
       setProcessingUserId(null);
     }
@@ -146,9 +159,9 @@ export function PendingApprovalsList({ onApprovalComplete }: PendingApprovalsLis
       toast.success("Usuário rejeitado com sucesso");
       fetchData();
       onApprovalComplete?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error rejecting user:", error);
-      toast.error(error.message || "Erro ao rejeitar usuário. Verifique suas permissões.");
+      toast.error(errorMessage(error) || "Erro ao rejeitar usuário. Verifique suas permissões.");
     } finally {
       setProcessingUserId(null);
     }

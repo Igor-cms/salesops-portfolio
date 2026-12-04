@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import {
   buildLabelNameMapFromDb,
   buildStageNameMap,
+  isPipedriveEntityPayload,
   extractCustomFields,
   fetchPipedriveLabelMap,
   idOf,
@@ -12,6 +13,7 @@ import {
   mapUserToRow,
   parseLabelIds,
   resolveLabelNames,
+  type PipedriveSupabaseClient,
 } from "../_shared/pipedrive.ts";
 
 const corsHeaders = {
@@ -24,8 +26,7 @@ const corsHeaders = {
 // pipedrive_stages no DB) e label_ids/label (via dicionario pipedrive_deal_labels;
 // se vazio, cai pro /v1/dealFields) a partir do deal retornado pelo Pipedrive.
 async function resolveStageAndLabel(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   apiKey: string,
   stageId: string | number | null | undefined,
@@ -80,7 +81,7 @@ interface DealPayload {
   data?: UpdateStatusData | UpdateFieldsData | CreateDealData;
 }
 
-async function getClientApiKey(supabase: any, clientId: string) {
+async function getClientApiKey(supabase: PipedriveSupabaseClient, clientId: string) {
   const { data, error } = await supabase
     .from("clients")
     .select("pipedrive_api_key, currency")
@@ -93,7 +94,7 @@ async function getClientApiKey(supabase: any, clientId: string) {
   return data;
 }
 
-async function handleCreate(supabase: any, clientId: string, apiKey: string, clientCurrency: string, dealData: CreateDealData) {
+async function handleCreate(supabase: PipedriveSupabaseClient, clientId: string, apiKey: string, clientCurrency: string, dealData: CreateDealData) {
   const baseUrl = "https://api.pipedrive.com/v1";
 
   // Step 1: Create or find organization if org_name provided
@@ -279,7 +280,7 @@ async function handleCreate(supabase: any, clientId: string, apiKey: string, cli
   );
 }
 
-async function handleUpdateStatus(supabase: any, dealId: string, apiKey: string, statusData: UpdateStatusData) {
+async function handleUpdateStatus(supabase: PipedriveSupabaseClient, dealId: string, apiKey: string, statusData: UpdateStatusData) {
   const baseUrl = "https://api.pipedrive.com/v1";
 
   const { data: currentDeal, error: dealError } = await supabase
@@ -364,7 +365,7 @@ async function handleUpdateStatus(supabase: any, dealId: string, apiKey: string,
   );
 }
 
-async function handleUpdateFields(supabase: any, dealId: string, apiKey: string, fieldsData: UpdateFieldsData) {
+async function handleUpdateFields(supabase: PipedriveSupabaseClient, dealId: string, apiKey: string, fieldsData: UpdateFieldsData) {
   const baseUrl = "https://api.pipedrive.com/v1";
 
   const { data: currentDeal, error: dealError } = await supabase
@@ -468,7 +469,7 @@ async function handleUpdateFields(supabase: any, dealId: string, apiKey: string,
   );
 }
 
-async function handleDelete(supabase: any, dealId: string, apiKey: string) {
+async function handleDelete(supabase: PipedriveSupabaseClient, dealId: string, apiKey: string) {
   const baseUrl = "https://api.pipedrive.com/v1";
 
   const { data: currentDeal, error: dealError } = await supabase
@@ -579,7 +580,7 @@ serve(async (req) => {
           .order("name");
 
         if (mirrorUsers && mirrorUsers.length > 0) {
-          const users = mirrorUsers.map((u: any) => ({
+          const users = (mirrorUsers as Array<{ pipedrive_id: string; name: string | null; email: string | null }>).map((u) => ({
             id: parseInt(u.pipedrive_id, 10),
             name: u.name,
             email: u.email,
@@ -592,21 +593,30 @@ serve(async (req) => {
 
         const baseUrl = "https://api.pipedrive.com/v1";
         const usersResponse = await fetch(`${baseUrl}/users?api_token=${apiKey}`);
-        const usersData = await usersResponse.json();
-        if (!usersResponse.ok || !usersData.success) {
+        const usersData: unknown = await usersResponse.json();
+        if (
+          !usersResponse.ok ||
+          typeof usersData !== "object" ||
+          usersData === null ||
+          !("success" in usersData) ||
+          !usersData.success
+        ) {
           return new Response(
             JSON.stringify({ error: "Failed to fetch Pipedrive users" }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }
         // Aproveita o fallback para popular o espelho.
-        const rows = (usersData.data || []).map((u: any) => mapUserToRow(u, client_id));
+        const userPayloads = "data" in usersData && Array.isArray(usersData.data)
+          ? usersData.data.filter(isPipedriveEntityPayload)
+          : [];
+        const rows = userPayloads.map((u) => mapUserToRow(u, client_id));
         if (rows.length > 0) {
           await supabase
             .from("pipedrive_users")
             .upsert(rows, { onConflict: "client_id,pipedrive_id" });
         }
-        const users = (usersData.data || []).filter((u: any) => u.active_flag).map((u: any) => ({
+        const users = userPayloads.filter((u) => Boolean(u.active_flag)).map((u) => ({
           id: u.id,
           name: u.name,
           email: u.email,

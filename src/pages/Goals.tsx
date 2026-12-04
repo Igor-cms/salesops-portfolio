@@ -24,6 +24,7 @@ import { ExecutiveSummaryCard } from '@/components/goals/ExecutiveSummaryCard';
 import { WeeklyOverviewSection } from '@/components/goals/WeeklyOverviewSection';
 import { getBusinessDaysInRange } from '@/hooks/useBusinessDays';
 
+import type { LucideIcon } from 'lucide-react';
 import {
   Target,
   TrendingUp,
@@ -141,7 +142,7 @@ export default function Goals() {
   // refresh / new visitor always sees the current global state.
   useEffect(() => {
     const loadHiddenState = async () => {
-      const { data } = await (supabase as any)
+      const { data } = await supabase
         .from('app_settings')
         .select('value')
         .eq('key', GOALS_HIDDEN_SETTING_KEY)
@@ -152,12 +153,12 @@ export default function Goals() {
     };
     loadHiddenState();
 
-    const channel = (supabase as any)
+    const channel = supabase
       .channel('goals-client-details-visibility')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'app_settings', filter: `key=eq.${GOALS_HIDDEN_SETTING_KEY}` },
-        (payload: any) => {
+        (payload) => {
           const next = payload?.new?.value?.hidden;
           if (typeof next === 'boolean') setHideClientDetails(next);
         }
@@ -176,7 +177,7 @@ export default function Goals() {
 
     const next = !hideClientDetails;
     setHideClientDetails(next); // optimistic — realtime will confirm for others
-    const { error } = await (supabase as any)
+    const { error } = await supabase
       .from('app_settings')
       .upsert(
         {
@@ -247,7 +248,7 @@ export default function Goals() {
       const { data } = await supabase
         .from('clients')
         .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
       return data || [];
     } else {
@@ -264,7 +265,7 @@ export default function Goals() {
         .from('clients')
         .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
         .in('id', clientIds)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
       return data || [];
     }
@@ -385,7 +386,7 @@ export default function Goals() {
       const { data: profiles } = await supabase
         .from('profiles')
         .select('id, full_name, email')
-        .eq('is_approved', true as any);
+        .eq('is_approved', true);
       teamMembers = profiles || [];
     } else if (effectiveIsManager) {
       const { data: assignments } = await supabase
@@ -580,9 +581,9 @@ export default function Goals() {
       setEditingGoal(null);
       resetForm();
       fetchAllData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error saving goal:', error);
-      toast.error(error.message || 'Erro ao salvar meta');
+      toast.error(error instanceof Error && error.message ? error.message : 'Erro ao salvar meta');
     }
   };
 
@@ -660,7 +661,7 @@ export default function Goals() {
     currency = 'BRL'
   }: {
     title: string;
-    icon: any;
+    icon: LucideIcon;
     monthlyActual: number;
     monthlyTarget: number;
     weeklyActual: number;

@@ -7,6 +7,7 @@ import {
   parseLabelIds,
   resolveLabelNames,
   upsertLabelDictionary,
+  type PipedriveSupabaseClient,
 } from '../_shared/pipedrive.ts'
 
 interface PipedriveDeal {
@@ -155,7 +156,7 @@ function calculateMetrics(
 // uma linha em pipedrive_sync_log para que falhas em background nao sejam
 // silenciosas.
 async function refreshFromPipedrive(
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   _monthRange: { start: Date, end: Date }
 ): Promise<{ records_upserted: number, pipedrive_calls: number }> {

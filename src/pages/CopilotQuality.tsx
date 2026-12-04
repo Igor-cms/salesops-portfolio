@@ -64,14 +64,14 @@ function useQualityData(clientId: string | null) {
     queryFn: async () => {
       const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
       const [sugRes, traceRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('copilot_suggestions')
           .select('id, user_id, deal_pipedrive_id, situation_summary, suggested_message, final_message, status, created_at, feedback_text, replaces_suggestion_id')
           .eq('client_id', clientId)
           .gte('created_at', since)
           .order('created_at', { ascending: false })
           .limit(300),
-        (supabase as any)
+        supabase
           .from('copilot_llm_traces')
           .select('id, suggestion_id, system_prompt, user_prompt, response_text, estimated_cost_usd, latency_ms')
           .eq('client_id', clientId)
@@ -87,7 +87,7 @@ function useQualityData(clientId: string | null) {
       const userIds = [...new Set(suggestions.map(s => s.user_id))];
       const nameById = new Map<string, string>();
       if (userIds.length > 0) {
-        const { data: profiles } = await (supabase as any)
+        const { data: profiles } = await supabase
           .from('profiles')
           .select('id, full_name, email')
           .in('id', userIds);
@@ -163,7 +163,7 @@ export default function CopilotQuality() {
     setSavingCase(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
-      const { error } = await (supabase as any).from('copilot_eval_cases').insert({
+      const { error } = await supabase.from('copilot_eval_cases').insert({
         client_id: clientId,
         title: (openSuggestion.situation_summary || 'Caso do painel').slice(0, 120),
         system_prompt: openTrace.system_prompt || '',

@@ -49,7 +49,7 @@ export function useCopilotCaptures(clientId: string | null | undefined) {
       return items.some(c => c.status === 'pending' || c.status === 'processing') ? 3500 : false;
     },
     queryFn: async (): Promise<CopilotCapture[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('copilot_captures')
         .select('id, source, channel, raw_text, status, matched_person_pipedrive_id, matched_deal_pipedrive_id, match_confidence, error_message, extracted, created_at')
         .eq('client_id', clientId)
@@ -122,7 +122,7 @@ export function useCaptureSuggestion(captureId: string | null) {
     queryKey: ['capture-suggestion', captureId],
     enabled: !!captureId,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('copilot_suggestions')
         .select('id, deal_pipedrive_id, situation_summary, suggested_message, next_activity, suggested_stage_id, status')
         .eq('capture_id', captureId)
@@ -139,13 +139,13 @@ export function useCaptureSuggestion(captureId: string | null) {
 export async function searchDealsForMatch(clientId: string, term: string) {
   const like = `%${term.trim()}%`;
   const [byPerson, byTitle] = await Promise.all([
-    (supabase as any)
+    supabase
       .from('pipedrive_persons')
       .select('pipedrive_id, name')
       .eq('client_id', clientId)
       .ilike('name', like)
       .limit(5),
-    (supabase as any)
+    supabase
       .from('pipedrive_deals')
       .select('pipedrive_id, title, person_pipedrive_id')
       .eq('client_id', clientId)
@@ -158,7 +158,7 @@ export async function searchDealsForMatch(clientId: string, term: string) {
     results.push({ deal_pipedrive_id: d.pipedrive_id, label: d.title || d.pipedrive_id });
   }
   for (const p of byPerson.data || []) {
-    const { data: deals } = await (supabase as any)
+    const { data: deals } = await supabase
       .from('pipedrive_deals')
       .select('pipedrive_id, title')
       .eq('client_id', clientId)

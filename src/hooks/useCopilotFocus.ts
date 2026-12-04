@@ -2,6 +2,9 @@
 // atacar hoje. Vale o foco individual; na falta dele, o foco geral da conta.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import type { CustomTableClient } from './dbTypeBoundary';
+
+const db = supabase as unknown as CustomTableClient;
 
 export interface CopilotFocus {
   id: string;
@@ -12,6 +15,20 @@ export interface CopilotFocus {
   dealPipedriveIds: string[];
   targetUserId: string | null;
   focusDate: string;
+}
+
+interface CopilotFocusRow {
+  id: string;
+  client_id?: string | null;
+  title: string;
+  note: string | null;
+  pipeline_id: string | null;
+  stage_ids: string[] | null;
+  deal_pipedrive_ids: string[] | null;
+  target_user_id: string | null;
+  focus_date: string;
+  created_by?: string | null;
+  updated_at?: string;
 }
 
 function hojeIso(): string {
@@ -33,14 +50,14 @@ export function useCopilotFocus(
     enabled: !!clientId,
     staleTime: 60_000,
     queryFn: async (): Promise<CopilotFocus | null> => {
-      const { data, error } = await (supabase as any)
-        .from('copilot_focus_lists')
+      const { data, error } = await db
+        .from<CopilotFocusRow>('copilot_focus_lists')
         .select('id, title, note, pipeline_id, stage_ids, deal_pipedrive_ids, target_user_id, focus_date')
         .eq('client_id', clientId)
         .eq('focus_date', hoje)
         .or(userId ? `target_user_id.eq.${userId},target_user_id.is.null` : 'target_user_id.is.null');
       if (error) throw error;
-      const linhas = (data || []) as any[];
+      const linhas = data || [];
       if (linhas.length === 0) return null;
       // O foco individual manda sobre o geral da conta.
       const escolhida = linhas.find(l => l.target_user_id) ?? linhas[0];
@@ -65,7 +82,7 @@ export function useCopilotFocus(
     targetUserId: string | null;
     createdBy: string | null;
   }) => {
-    const { error } = await (supabase as any).from('copilot_focus_lists').upsert(
+    const { error } = await db.from<CopilotFocusRow>('copilot_focus_lists').upsert(
       {
         client_id: clientId,
         target_user_id: input.targetUserId,
@@ -84,7 +101,7 @@ export function useCopilotFocus(
   };
 
   const remover = async (id: string) => {
-    await (supabase as any).from('copilot_focus_lists').delete().eq('id', id);
+    await db.from<CopilotFocusRow>('copilot_focus_lists').delete().eq('id', id);
     qc.invalidateQueries({ queryKey });
   };
 

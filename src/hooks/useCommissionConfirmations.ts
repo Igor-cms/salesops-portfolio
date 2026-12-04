@@ -6,13 +6,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, startOfMonth } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // Tabela nova: ainda não está no types.ts gerado, e tipar por lá derrubaria a
 // checagem do select inteiro. Mesmo recurso que a ficha usa para profiles.phone.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
 
 export interface CommissionConfirmation {
   profile_id: string;
+  reference_month?: string;
   employee_status: 'correto' | 'contestado' | null;
   employee_confirmed_at: string | null;
   employee_note: string | null;
@@ -33,14 +35,14 @@ export function useCommissionConfirmations(month: Date, managerId?: string | nul
     queryKey: ['commission-confirmations', reference],
     queryFn: async () => {
       const { data, error } = await db
-        .from('commission_confirmations')
+        .from<CommissionConfirmation>('commission_confirmations')
         .select(
           'profile_id, employee_status, employee_confirmed_at, employee_note, employee_corrections, manager_confirmed_by, manager_confirmed_at',
         )
         .eq('reference_month', reference);
       if (error) throw error;
       const map: ConfirmationsByProfile = {};
-      for (const row of (data ?? []) as CommissionConfirmation[]) {
+      for (const row of data ?? []) {
         map[row.profile_id] = row;
       }
       return map;
@@ -49,7 +51,7 @@ export function useCommissionConfirmations(month: Date, managerId?: string | nul
 
   const setManagerConfirmation = useMutation({
     mutationFn: async ({ profileId, confirmed }: { profileId: string; confirmed: boolean }) => {
-      const { error } = await db.from('commission_confirmations').upsert(
+      const { error } = await db.from<CommissionConfirmation>('commission_confirmations').upsert(
         {
           profile_id: profileId,
           reference_month: reference,
@@ -73,7 +75,7 @@ export function useCommissionConfirmations(month: Date, managerId?: string | nul
    */
   const setEmployeeConfirmation = useMutation({
     mutationFn: async ({ profileId, confirmed }: { profileId: string; confirmed: boolean }) => {
-      const { error } = await db.from('commission_confirmations').upsert(
+      const { error } = await db.from<CommissionConfirmation>('commission_confirmations').upsert(
         {
           profile_id: profileId,
           reference_month: reference,

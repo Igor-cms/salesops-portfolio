@@ -18,6 +18,13 @@ interface ReqBody {
 
 const PARALLELISM = 5;
 
+function getErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'message' in error && error.message != null) {
+    return String(error.message);
+  }
+  return String(error);
+}
+
 async function processInBatches<T, R>(
   items: T[],
   worker: (item: T) => Promise<R>,
@@ -247,7 +254,7 @@ Deno.serve(async (req) => {
   } catch (err) {
     console.error('sp-sync-stage-history error', err);
     return new Response(
-      JSON.stringify({ error: String((err as any)?.message ?? err) }),
+      JSON.stringify({ error: getErrorMessage(err) }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }

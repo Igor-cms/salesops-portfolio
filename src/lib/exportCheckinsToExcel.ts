@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import type { Database } from '@/integrations/supabase/types';
 
 // Exportacao dos check-ins do periodo para .xlsx.
 //
@@ -25,9 +26,11 @@ import * as XLSX from 'xlsx';
 
 export type CheckinExportScope = 'main' | 'full';
 
+type DailyCheckinLog = Database['public']['Tables']['daily_checkin_logs']['Row'];
+
 // Row bruta de daily_checkin_logs (select *) + client_name resolvido.
-// deno-lint-ignore-next-line no-explicit-any
-export type CheckinLogRow = Record<string, any>;
+export type CheckinLogRow = Pick<DailyCheckinLog, 'user_id' | 'log_date'> &
+  Partial<DailyCheckinLog> & { client_name?: string | null };
 
 interface ExportOptions {
   logs: CheckinLogRow[];
@@ -58,12 +61,16 @@ function num(value: unknown): number {
 }
 
 /** Aceita jsonb ja parseado ou string JSON; sempre devolve array. */
-function parseArray(value: unknown): Record<string, any>[] {
-  if (Array.isArray(value)) return value as Record<string, any>[];
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseArray(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) return value.filter(isRecord);
   if (typeof value !== 'string' || value.trim() === '') return [];
   try {
     const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
   } catch {
     return [];
   }
@@ -99,8 +106,8 @@ function boolBR(value: unknown): string {
 /** Separa os dois formatos de checkout_custom_goals_achieved. */
 function splitAchieved(raw: unknown) {
   const items = parseArray(raw);
-  const goals = new Map<string, Record<string, any>>();
-  const tasks = new Map<string, Record<string, any>>();
+  const goals = new Map<string, Record<string, unknown>>();
+  const tasks = new Map<string, Record<string, unknown>>();
   for (const item of items) {
     if (!item?.id) continue;
     // Metas trazem 'achieved'/'goal_name'; tarefas trazem 'status'/'title'.
@@ -162,16 +169,17 @@ function buildFullRows(logs: CheckinLogRow[], resolveUserName: (id: string) => s
 
 /** Uma linha por (check-in x meta personalizada/submeta). */
 function buildGoalRows(logs: CheckinLogRow[], resolveUserName: (id: string) => string) {
-  const rows: Record<string, any>[] = [];
+  const rows: Record<string, unknown>[] = [];
 
   for (const log of logs) {
     const targets = parseArray(log.custom_goals_targets);
     const { goals: achievedById } = splitAchieved(log.checkout_custom_goals_achieved);
     const seen = new Set<string>();
 
-    const linkLabel = (goal: Record<string, any>) => {
+    const linkLabel = (goal: Record<string, unknown>) => {
       if (goal.parent_std_metric) {
-        return `Submeta de ${STD_METRIC_LABELS[goal.parent_std_metric] || goal.parent_std_metric}`;
+        const metric = String(goal.parent_std_metric);
+        return `Submeta de ${STD_METRIC_LABELS[metric] || metric}`;
       }
       if (goal.parent_goal_id) {
         const parent = targets.find(t => String(t.id) === String(goal.parent_goal_id));
@@ -213,7 +221,7 @@ function buildGoalRows(logs: CheckinLogRow[], resolveUserName: (id: string) => s
 
 /** Uma linha por (check-in x tarefa/prioridade). */
 function buildTaskRows(logs: CheckinLogRow[], resolveUserName: (id: string) => string) {
-  const rows: Record<string, any>[] = [];
+  const rows: Record<string, unknown>[] = [];
 
   for (const log of logs) {
     const { tasks: statusById } = splitAchieved(log.checkout_custom_goals_achieved);
@@ -225,7 +233,11 @@ function buildTaskRows(logs: CheckinLogRow[], resolveUserName: (id: string) => s
         'Tipo': task.type || '',
         'Início': task.start_time || '',
         'Fim': task.end_time || '',
-        'Status': done ? (TASK_STATUS_LABELS[done.status] || done.status || '') : '',
+        'Status': done
+          ? typeof done.status === 'string'
+            ? TASK_STATUS_LABELS[done.status] || done.status
+            : ''
+          : '',
         'Concluída em': dateTimeBR(done?.done_at),
       });
     }
@@ -235,7 +247,7 @@ function buildTaskRows(logs: CheckinLogRow[], resolveUserName: (id: string) => s
 }
 
 /** Larguras aproximadas a partir do cabecalho + conteudo, para leitura confortavel. */
-function autoWidths(rows: Record<string, any>[]) {
+function autoWidths(rows: Record<string, unknown>[]) {
   if (rows.length === 0) return undefined;
   return Object.keys(rows[0]).map(key => {
     const longest = rows.reduce((max, row) => {
@@ -246,7 +258,7 @@ function autoWidths(rows: Record<string, any>[]) {
   });
 }
 
-function appendSheet(workbook: XLSX.WorkBook, name: string, rows: Record<string, any>[]) {
+function appendSheet(workbook: XLSX.WorkBook, name: string, rows: Record<string, unknown>[]) {
   // Aba vazia ainda entra (com aviso) para o arquivo nao "sumir" com a secao.
   const sheet = rows.length
     ? XLSX.utils.json_to_sheet(rows)

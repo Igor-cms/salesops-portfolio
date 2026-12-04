@@ -13,6 +13,7 @@ import { toast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { ROLE_LABELS, TYPE_LABELS, type ContractFields, type ContractRole, type ContractType, type EstagioModalidade } from '@/lib/contracts/contractTemplates';
 import { contractFileName, generateContractPdf } from '@/lib/contracts/generateContractPdf';
+import { type FinancialDatabase } from './financialDatabase';
 
 interface GenerateContractDialogProps {
   open: boolean;
@@ -55,6 +56,26 @@ const emptyEstagio = {
   seguradora: '',
   apolice: '',
 };
+
+interface ContractDraftRow {
+  role: string | null;
+  contract_type: string | null;
+  data_inicio: string | null;
+  data_assinatura: string | null;
+  contratada_nome: string | null;
+  contratada_cnpj: string | null;
+  contratada_endereco: string | null;
+  telefone: string | null;
+  valor_mensal: number | string | null;
+  cidade_assinatura: string | null;
+  estagio: Partial<typeof emptyEstagio> | null;
+}
+
+interface ProfilePhoneRow {
+  phone: string | null;
+}
+
+const db = supabase as unknown as FinancialDatabase;
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -136,16 +157,16 @@ export function GenerateContractDialog({ open, onOpenChange, defaultName, profil
       // O telefone do cadastro entra como base; o da ficha, quando existe,
       // sobrescreve. Buscar os dois juntos evita um segundo render.
       const [draftRes, profileRes] = await Promise.all([
-        (supabase as any).from('contract_drafts').select('*').eq('profile_id', profileId).maybeSingle(),
+        db.from<ContractDraftRow>('contract_drafts').select('*').eq('profile_id', profileId).maybeSingle(),
         // Via cast: profiles.phone ainda não está no types.ts gerado.
-        (supabase as any).from('profiles').select('phone').eq('id', profileId).maybeSingle(),
+        db.from<ProfilePhoneRow>('profiles').select('phone').eq('id', profileId).maybeSingle(),
       ]);
 
       if (cancelled) return;
       setIsLoading(false);
 
       const { data, error } = draftRes;
-      const phoneCadastro = (profileRes.data as any)?.phone || '';
+      const phoneCadastro = profileRes.data?.phone || '';
 
       // Sem rascunho, ainda assim aproveita o telefone do cadastro.
       if (error || !data) {
@@ -192,7 +213,7 @@ export function GenerateContractDialog({ open, onOpenChange, defaultName, profil
     }
     setIsSaving(true);
     const valor = form.valorMensal === '' ? null : Number(String(form.valorMensal).replace(',', '.'));
-    const { error } = await (supabase as any).from('contract_drafts').upsert(
+    const { error } = await db.from<ContractDraftRow>('contract_drafts').upsert(
       {
         profile_id: profileId,
         role,

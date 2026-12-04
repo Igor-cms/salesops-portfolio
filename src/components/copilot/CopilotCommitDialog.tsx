@@ -84,7 +84,7 @@ export function CopilotCommitDialog({
       setStageName(suggestion.suggested_stage_name);
       return;
     }
-    (supabase as any)
+    supabase
       .from('pipedrive_stages')
       .select('name')
       .eq('client_id', clientId)

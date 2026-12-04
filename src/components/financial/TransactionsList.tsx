@@ -12,7 +12,7 @@ interface TransactionsListProps {
   transactions: Transaction[];
   onEdit: (transaction: Transaction) => void;
   onDelete: (transaction: Transaction) => void;
-  onStatusChange: (transaction: Transaction, status: string) => void;
+  onStatusChange: (transaction: Transaction, status: Transaction['status']) => void;
 }
 
 const CATEGORY_LABELS: Record<string, string> = {

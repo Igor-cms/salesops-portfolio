@@ -68,11 +68,29 @@ const TASK_TYPES = [
   { value: 'percentage', label: 'Percentual (%)', icon: Percent },
 ];
 
+function taskTypeFromValue(value: string): Task['task_type'] {
+  if (value === 'currency' || value === 'percentage' || value === 'number') return value;
+  return 'number';
+}
+
 const CONTRIBUTES_OPTIONS = [
   { value: 'none', label: 'Nenhum (Independente)' },
   { value: 'revenue', label: 'Contribui para Receita' },
   { value: 'meetings', label: 'Contribui para Reuniões Marcadas' },
 ];
+
+function getErrorMessage(error: unknown): string | undefined {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return undefined;
+}
 
 const MONTH_NAMES = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -136,7 +154,7 @@ export function PlanningGoalAllocation({
           .from('user_goal_tasks')
           .select('*')
           .eq('allocation_id', alloc.id)
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .order('sort_order');
 
         const member = teamMembers.find(m => m.id === alloc.user_id);
@@ -224,7 +242,11 @@ export function PlanningGoalAllocation({
     setExpandedUsers(new Set([...expandedUsers, userId]));
   };
 
-  const handleUpdateAllocation = (userId: string, field: keyof Allocation, value: any) => {
+  const handleUpdateAllocation = <K extends keyof Allocation,>(
+    userId: string,
+    field: K,
+    value: Allocation[K],
+  ) => {
     setAllocations(allocations.map(a => 
       a.user_id === userId ? { ...a, [field]: value } : a
     ));
@@ -252,7 +274,12 @@ export function PlanningGoalAllocation({
     }));
   };
 
-  const handleUpdateTask = (userId: string, taskIndex: number, field: keyof Task, value: any) => {
+  const handleUpdateTask = <K extends keyof Task,>(
+    userId: string,
+    taskIndex: number,
+    field: K,
+    value: Task[K],
+  ) => {
     setAllocations(allocations.map(a => {
       if (a.user_id !== userId) return a;
       const newTasks = [...a.tasks];
@@ -412,9 +439,10 @@ export function PlanningGoalAllocation({
 
       toast.success('Alocação salva com sucesso!');
       fetchAllocations();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error saving allocation:', error);
-      toast.error(error?.message ? `Erro ao salvar: ${error.message}` : 'Erro ao salvar alocação');
+      const message = getErrorMessage(error) ?? '';
+      toast.error(message ? `Erro ao salvar: ${message}` : 'Erro ao salvar alocação');
     } finally {
       setSavingUsers(new Set([...savingUsers].filter(u => u !== userId)));
     }
@@ -687,7 +715,7 @@ export function PlanningGoalAllocation({
                                   />
                                   <Select 
                                     value={task.task_type} 
-                                    onValueChange={(v) => handleUpdateTask(allocation.user_id, index, 'task_type', v)}
+                                    onValueChange={(v) => handleUpdateTask(allocation.user_id, index, 'task_type', taskTypeFromValue(v))}
                                     disabled={!isManager}
                                   >
                                     <SelectTrigger>

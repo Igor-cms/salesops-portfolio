@@ -18,7 +18,7 @@ export function useExpectedRates(clientId: string | null | undefined, pipelineId
     queryKey: ['sp_expected_rates', clientId, pipelineId],
     enabled: !!clientId && !!pipelineId,
     queryFn: async (): Promise<ExpectedRate[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('sp_expected_rates')
         .select('*')
         .eq('client_id', clientId)
@@ -36,7 +36,7 @@ export function useExpectedRates(clientId: string | null | undefined, pipelineId
     }) => {
       if (!clientId || !pipelineId) throw new Error('client/pipeline missing');
       const { data: userData } = await supabase.auth.getUser();
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('sp_expected_rates')
         .upsert(
           {

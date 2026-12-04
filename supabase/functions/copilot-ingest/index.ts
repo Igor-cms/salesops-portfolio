@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { encode as base64Encode } from "https://deno.land/std@0.168.0/encoding/base64.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getPromptTemplate } from "../_shared/prompts.ts";
 
 // Copiloto Fase 5 — ingestão de conversa colada (texto).
@@ -59,6 +60,43 @@ interface Candidate {
   source: string;
 }
 
+interface ExtractedCapture {
+  contact_name: string;
+  company_name: string;
+  emails: string[];
+  phones: string[];
+  instagram_handle: string;
+  channel: 'instagram' | 'whatsapp' | 'email' | 'other';
+  conversation_summary: string;
+  transcription?: string;
+}
+
+interface AnthropicMessageResponse {
+  content?: Array<{ type: string; text?: string }>;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseExtractedCapture(value: unknown): ExtractedCapture {
+  if (!isRecord(value)) throw new Error('A IA retornou metadados inválidos.');
+  const channel = value.channel;
+  return {
+    contact_name: typeof value.contact_name === 'string' ? value.contact_name : '',
+    company_name: typeof value.company_name === 'string' ? value.company_name : '',
+    emails: Array.isArray(value.emails) ? value.emails.filter((item): item is string => typeof item === 'string') : [],
+    phones: Array.isArray(value.phones) ? value.phones.filter((item): item is string => typeof item === 'string') : [],
+    instagram_handle: typeof value.instagram_handle === 'string' ? value.instagram_handle : '',
+    channel: channel === 'instagram' || channel === 'whatsapp' || channel === 'email' || channel === 'other'
+      ? channel
+      : 'other',
+    conversation_summary: typeof value.conversation_summary === 'string' ? value.conversation_summary : '',
+    ...(typeof value.transcription === 'string' ? { transcription: value.transcription } : {}),
+  };
+}
+
 async function generateSuggestion(
   authHeader: string,
   clientId: string,
@@ -83,7 +121,7 @@ async function generateSuggestion(
 }
 
 async function processCapture(
-  supabase: any,
+  supabase: SupabaseClient,
   authHeader: string,
   capture: { id: string; client_id: string; raw_text: string | null; image_path: string | null },
 ) {
@@ -140,7 +178,7 @@ async function processCapture(
     });
     const llmLatencyMs = Date.now() - llmStartedAt;
     if (!response.ok) throw new Error(`Extração falhou (${response.status})`);
-    const data = await response.json();
+    const data = await response.json() as AnthropicMessageResponse;
 
     const usage = data.usage || {};
     const cost = (Number(usage.input_tokens || 0) / 1e6) * PRICE_IN_PER_MTOK
@@ -153,8 +191,8 @@ async function processCapture(
       estimated_cost_usd: Number(cost.toFixed(5)),
     });
 
-    const textBlock = (data.content || []).find((b: any) => b.type === 'text');
-    const extracted = JSON.parse(textBlock?.text || '{}');
+    const textBlock = data.content?.find((block) => block.type === 'text');
+    const extracted = parseExtractedCapture(JSON.parse(textBlock?.text || '{}'));
 
     // Trace (prints entram como referência ao arquivo, não a imagem em si)
     await supabase.from('copilot_llm_traces').insert({
@@ -268,7 +306,7 @@ async function processCapture(
 
 // Re-processa uma captura com o deal escolhido manualmente (needs_match → ready)
 async function processManualMatch(
-  supabase: any,
+  supabase: SupabaseClient,
   authHeader: string,
   captureId: string,
   clientId: string,
@@ -338,7 +376,7 @@ serve(async (req) => {
 
     // Mesma checagem de acesso do copilot-suggest
     const { data: roleRows } = await supabase.from('user_roles').select('role').eq('user_id', userId);
-    const roles = (roleRows || []).map((r: any) => r.role);
+    const roles = ((roleRows || []) as Array<{ role: string }>).map((row) => row.role);
     if (roles.includes('client')) {
       return new Response(JSON.stringify({ error: 'Sem acesso' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -360,9 +398,10 @@ serve(async (req) => {
     }
 
     const runInBackground = (p: Promise<unknown>) => {
-      // deno-lint-ignore no-explicit-any
-      const rt = (globalThis as any).EdgeRuntime;
-      if (rt?.waitUntil) rt.waitUntil(p);
+      const runtime = (globalThis as typeof globalThis & {
+        EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+      }).EdgeRuntime;
+      if (runtime?.waitUntil) runtime.waitUntil(p);
       else p.catch((e: unknown) => console.error('background error:', e));
     };
 

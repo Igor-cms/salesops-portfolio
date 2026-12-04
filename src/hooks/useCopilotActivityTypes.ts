@@ -11,21 +11,34 @@ export interface CopilotActivityType {
   openCount: number;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function useCopilotActivityTypes(clientId: string | null | undefined) {
   return useQuery({
     queryKey: ['copilot-activity-types', clientId],
     enabled: !!clientId,
     staleTime: 5 * 60 * 1000,
     queryFn: async (): Promise<CopilotActivityType[]> => {
-      const { data, error } = await (supabase as any).rpc('copilot_activity_types', {
-        p_client_id: clientId,
-      });
+      const rpcClient = supabase as unknown as {
+        rpc: (
+          name: 'copilot_activity_types',
+          args: { p_client_id: string | null | undefined },
+        ) => PromiseLike<{ data: unknown; error: unknown }>;
+      };
+      const { data, error } = await rpcClient.rpc('copilot_activity_types', { p_client_id: clientId });
       if (error) throw error;
-      return ((data || []) as { type: string; open_count: number }[]).map(r => ({
-        value: r.type,
-        label: `${activityTypeLabel(r.type)} (${r.open_count})`,
-        openCount: Number(r.open_count) || 0,
-      }));
+      if (!Array.isArray(data)) return [];
+      return data.flatMap((row: unknown) => {
+        if (!isRecord(row) || typeof row.type !== 'string') return [];
+        const openCount = Number(row.open_count) || 0;
+        return [{
+          value: row.type,
+          label: `${activityTypeLabel(row.type)} (${openCount})`,
+          openCount,
+        }];
+      });
     },
   });
 }

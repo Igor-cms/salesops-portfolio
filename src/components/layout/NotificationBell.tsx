@@ -38,8 +38,8 @@ export function NotificationBell() {
       .limit(20);
 
     if (data) {
-      setNotifications(data as Notification[]);
-      setUnreadCount(data.filter((n: any) => !n.is_read).length);
+      setNotifications(data);
+      setUnreadCount(data.filter((notification) => !notification.is_read).length);
     }
   };
 

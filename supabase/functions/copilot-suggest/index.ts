@@ -23,6 +23,247 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
+interface QueryResult<T> {
+  data: T | null;
+}
+
+interface RoleRow {
+  role: string;
+}
+
+interface UsageRow {
+  estimated_cost_usd: number | string | null;
+}
+
+interface ClientNameRow {
+  name: string | null;
+}
+
+interface BrandVoiceRow {
+  language?: string | null;
+  tone?: string | null;
+  voice_description?: string | null;
+  dos?: unknown;
+  donts?: unknown;
+  example_messages?: unknown;
+  learned_rules?: unknown;
+  sender_name?: string | null;
+}
+
+interface OfferRow {
+  title: string | null;
+  description: string | null;
+  terms: string | null;
+  valid_until: string | null;
+  status: string | null;
+}
+
+interface CommercialTermsRow {
+  free_shipping_threshold: number | string | null;
+  free_shipping_notes: string | null;
+  moq_value: number | string | null;
+  moq_unit: string | null;
+  notes: string | null;
+}
+
+interface KnowledgeFileRow {
+  name: string;
+  topic: string | null;
+  content_text: string | null;
+}
+
+interface PersonRow {
+  name: string | null;
+  primary_email: string | null;
+  primary_phone: string | null;
+}
+
+interface OrganizationRow {
+  name: string | null;
+}
+
+interface StageRow {
+  name: string | null;
+  pipeline_id: string | number | null;
+}
+
+interface DealRow {
+  pipedrive_id: string | number;
+  title: string | null;
+  stage_id: string | number | null;
+  person_pipedrive_id: string | number | null;
+  org_pipedrive_id: string | number | null;
+  amount: number | string | null;
+  currency: string | null;
+  status: string | null;
+}
+
+interface ActivityRow {
+  subject: string | null;
+  type: string | null;
+  due_date: string | null;
+  done?: boolean | null;
+  note: string | null;
+}
+
+interface NoteRow {
+  content: string | null;
+  user_name: string | null;
+  pipedrive_add_time: string | null;
+}
+
+interface AccountDealRow {
+  pipedrive_id: string | number;
+  title: string | null;
+  status: string | null;
+  amount: number | string | null;
+  currency: string | null;
+  won_date: string | null;
+  lost_reason: string | null;
+  pipedrive_add_time: string | null;
+}
+
+interface AccountNoteRow extends NoteRow {
+  deal_pipedrive_id: string | number | null;
+}
+
+interface AccountActivityRow extends ActivityRow {
+  deal_pipedrive_id: string | number | null;
+}
+
+interface StageConfigRow {
+  id: string | number;
+  objective: string | null;
+  exit_validation: string | null;
+}
+
+interface CadenceFlowRow {
+  id: string | number;
+}
+
+interface CadenceStepRow {
+  day_number: number;
+  channel: string | null;
+  action_type: string | null;
+  subject: string | null;
+  copy_template: string | null;
+  call_script: string | null;
+}
+
+interface ObjectionRow {
+  objection_text: string;
+  response_template: string | null;
+}
+
+interface PipelineStageRow {
+  pipedrive_id: string | number;
+  name: string;
+  stage_order?: number;
+}
+
+interface LearnedRule {
+  rule: string;
+}
+
+interface ExampleMessage {
+  channel: string;
+  text: string;
+}
+
+interface SuggestedActivity {
+  type: string;
+  subject: string;
+  days_from_now: number;
+  note: string;
+}
+
+interface SuggestionPayload {
+  situation_summary: string;
+  suggested_message: string;
+  message_channel: string;
+  next_activity: SuggestedActivity;
+  suggested_stage_id: string;
+  stage_change_reason: string;
+  learned_rule: string;
+  current_activity_assessment: {
+    verdict: 'keep' | 'replace';
+    rationale: string;
+  };
+}
+
+interface AnthropicResponse {
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+  };
+  stop_reason?: string;
+  content: Array<{
+    type?: string;
+    text?: string;
+  }>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isLearnedRule(value: unknown): value is LearnedRule {
+  return isRecord(value) && typeof value.rule === 'string';
+}
+
+function isExampleMessage(value: unknown): value is ExampleMessage {
+  return isRecord(value)
+    && typeof value.channel === 'string'
+    && typeof value.text === 'string';
+}
+
+function parseAnthropicResponse(value: unknown): AnthropicResponse {
+  if (!isRecord(value)) {
+    throw new Error('A IA retornou um formato inválido. Tente novamente.');
+  }
+
+  const usage = isRecord(value.usage) ? value.usage : undefined;
+  const content = Array.isArray(value.content)
+    ? value.content.filter(isRecord).map(block => ({
+        type: typeof block.type === 'string' ? block.type : undefined,
+        text: typeof block.text === 'string' ? block.text : undefined,
+      }))
+    : [];
+
+  return {
+    usage: usage ? {
+      input_tokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : undefined,
+      output_tokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : undefined,
+    } : undefined,
+    stop_reason: typeof value.stop_reason === 'string' ? value.stop_reason : undefined,
+    content,
+  };
+}
+
+function parseSuggestionPayload(value: unknown): SuggestionPayload {
+  if (!isRecord(value)) {
+    throw new Error('A IA retornou um formato inválido. Tente novamente.');
+  }
+  const activity = value.next_activity;
+  const assessment = value.current_activity_assessment;
+  if (!isRecord(activity) || !isRecord(assessment)
+      || typeof value.situation_summary !== 'string'
+      || typeof value.suggested_message !== 'string'
+      || typeof value.message_channel !== 'string'
+      || typeof activity.type !== 'string'
+      || typeof activity.subject !== 'string'
+      || typeof activity.days_from_now !== 'number'
+      || typeof activity.note !== 'string'
+      || typeof value.suggested_stage_id !== 'string'
+      || typeof value.stage_change_reason !== 'string'
+      || typeof value.learned_rule !== 'string'
+      || (assessment.verdict !== 'keep' && assessment.verdict !== 'replace')
+      || typeof assessment.rationale !== 'string') {
+    throw new Error('A IA retornou um formato inválido. Tente novamente.');
+  }
+  return value as unknown as SuggestionPayload;
+}
+
 const OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -287,7 +528,7 @@ function kbSections(name: string, topic: string | null, text: string) {
     .map(p => ({ file: name, topic, text: p.slice(0, 1800) }));
 }
 
-function kbRelevantBlock(files: any[], contextText: string): string {
+function kbRelevantBlock(files: KnowledgeFileRow[], contextText: string): string {
   if (!files || files.length === 0) return '';
   const termos = new Set(
     String(contextText)
@@ -298,7 +539,7 @@ function kbRelevantBlock(files: any[], contextText: string): string {
       .slice(0, 120),
   );
 
-  const secoes = files.flatMap((f: any) =>
+  const secoes = files.flatMap(f =>
     kbSections(f.name, f.topic, f.content_text || ''));
 
   const pontuadas = secoes.map(sec => {
@@ -397,7 +638,7 @@ serve(async (req) => {
       .from('user_roles')
       .select('role')
       .eq('user_id', userId);
-    const roles = (roleRows || []).map((r: any) => r.role);
+    const roles = ((roleRows || []) as RoleRow[]).map(r => r.role);
     const isPrivileged = roles.some((r: string) => ['manager', 'owner', 'developer'].includes(r));
     if (!assignment && !isPrivileged) {
       return new Response(JSON.stringify({ error: 'Sem acesso a este cliente' }), {
@@ -415,7 +656,8 @@ serve(async (req) => {
       .from('ai_usage_log')
       .select('estimated_cost_usd')
       .gte('created_at', monthStartIso());
-    const spentThisMonth = (monthRows || []).reduce((acc: number, r: any) => acc + Number(r.estimated_cost_usd || 0), 0);
+    const spentThisMonth = ((monthRows || []) as UsageRow[])
+      .reduce((acc, r) => acc + Number(r.estimated_cost_usd || 0), 0);
     if (spentThisMonth >= AI_MONTHLY_BUDGET_USD) {
       return new Response(JSON.stringify({
         error: `Orçamento mensal de IA atingido (US$ ${spentThisMonth.toFixed(2)} de ${AI_MONTHLY_BUDGET_USD}).`,
@@ -423,12 +665,13 @@ serve(async (req) => {
     }
 
     // ---- Contexto do deal (tudo server-side, service role) ----
-    const { data: deal } = await supabase
+    const { data: dealData } = await supabase
       .from('pipedrive_deals')
       .select('pipedrive_id, title, stage_id, person_pipedrive_id, org_pipedrive_id, amount, currency, status')
       .eq('client_id', clientId)
       .eq('pipedrive_id', String(dealPipedriveId))
       .maybeSingle();
+    const deal = dealData as DealRow | null;
     if (!deal) {
       return new Response(JSON.stringify({ error: 'Deal não encontrado' }), {
         status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -436,18 +679,21 @@ serve(async (req) => {
     }
 
     const [clientRow, brandVoice, offers, commercialTerms, kbFiles, person, org, stage, activity, historyActs, notes] = await Promise.all([
-      supabase.from('clients').select('name').eq('id', clientId).maybeSingle().then((r: any) => r.data),
-      supabase.from('client_brand_voice').select('*').eq('client_id', clientId).maybeSingle().then((r: any) => r.data),
+      supabase.from('clients').select('name').eq('id', clientId).maybeSingle()
+        .then((r: QueryResult<ClientNameRow>) => r.data),
+      supabase.from('client_brand_voice').select('*').eq('client_id', clientId).maybeSingle()
+        .then((r: QueryResult<BrandVoiceRow>) => r.data),
       // Ofertas vigentes e termos comerciais da conta (MOQ, frete gratis).
       // Nao eram lidos: a IA escrevia sem saber o que a conta pode oferecer,
       // e o vendedor tinha que enxertar a oferta na mao depois.
       supabase.from('client_offers')
         .select('title, description, terms, valid_until, status')
         .eq('client_id', clientId).order('sort_order').limit(8)
-        .then((r: any) => r.data || []),
+        .then((r: QueryResult<OfferRow[]>) => r.data || []),
       supabase.from('client_commercial_terms')
         .select('free_shipping_threshold, free_shipping_notes, moq_value, moq_unit, notes')
-        .eq('client_id', clientId).maybeSingle().then((r: any) => r.data),
+        .eq('client_id', clientId).maybeSingle()
+        .then((r: QueryResult<CommercialTermsRow>) => r.data),
       // Base de conhecimento: os arquivos DESTA conta + os globais (ex.:
       // "Ofertas-Todas-as-Contas"). Modelos de conta nova ficam de fora.
       supabase.from('knowledge_files')
@@ -456,30 +702,36 @@ serve(async (req) => {
         .eq('is_template', false)
         .not('content_text', 'is', null)
         .limit(20)
-        .then((r: any) => r.data || []),
+        .then((r: QueryResult<KnowledgeFileRow[]>) => r.data || []),
       deal.person_pipedrive_id
-        ? supabase.from('pipedrive_persons').select('name, primary_email, primary_phone').eq('client_id', clientId).eq('pipedrive_id', deal.person_pipedrive_id).maybeSingle().then((r: any) => r.data)
+        ? supabase.from('pipedrive_persons').select('name, primary_email, primary_phone').eq('client_id', clientId).eq('pipedrive_id', deal.person_pipedrive_id).maybeSingle()
+          .then((r: QueryResult<PersonRow>) => r.data)
         : Promise.resolve(null),
       deal.org_pipedrive_id
-        ? supabase.from('pipedrive_organizations').select('name').eq('client_id', clientId).eq('pipedrive_id', deal.org_pipedrive_id).maybeSingle().then((r: any) => r.data)
+        ? supabase.from('pipedrive_organizations').select('name').eq('client_id', clientId).eq('pipedrive_id', deal.org_pipedrive_id).maybeSingle()
+          .then((r: QueryResult<OrganizationRow>) => r.data)
         : Promise.resolve(null),
       deal.stage_id
-        ? supabase.from('pipedrive_stages').select('name, pipeline_id').eq('client_id', clientId).eq('pipedrive_id', deal.stage_id).maybeSingle().then((r: any) => r.data)
+        ? supabase.from('pipedrive_stages').select('name, pipeline_id').eq('client_id', clientId).eq('pipedrive_id', deal.stage_id).maybeSingle()
+          .then((r: QueryResult<StageRow>) => r.data)
         : Promise.resolve(null),
       activityPipedriveId
-        ? supabase.from('pipedrive_activities').select('subject, type, due_date, note').eq('client_id', clientId).eq('pipedrive_id', String(activityPipedriveId)).maybeSingle().then((r: any) => r.data)
+        ? supabase.from('pipedrive_activities').select('subject, type, due_date, note').eq('client_id', clientId).eq('pipedrive_id', String(activityPipedriveId)).maybeSingle()
+          .then((r: QueryResult<ActivityRow>) => r.data)
         : Promise.resolve(null),
-      supabase.from('pipedrive_activities').select('subject, type, due_date, done, note').eq('client_id', clientId).eq('deal_pipedrive_id', deal.pipedrive_id).order('due_date', { ascending: false }).limit(8).then((r: any) => r.data || []),
-      supabase.from('pipedrive_notes').select('content, user_name, pipedrive_add_time').eq('client_id', clientId).eq('deal_pipedrive_id', deal.pipedrive_id).order('pipedrive_add_time', { ascending: false }).limit(4).then((r: any) => r.data || []),
+      supabase.from('pipedrive_activities').select('subject, type, due_date, done, note').eq('client_id', clientId).eq('deal_pipedrive_id', deal.pipedrive_id).order('due_date', { ascending: false }).limit(8)
+        .then((r: QueryResult<ActivityRow[]>) => r.data || []),
+      supabase.from('pipedrive_notes').select('content, user_name, pipedrive_add_time').eq('client_id', clientId).eq('deal_pipedrive_id', deal.pipedrive_id).order('pipedrive_add_time', { ascending: false }).limit(4)
+        .then((r: QueryResult<NoteRow[]>) => r.data || []),
     ]);
 
     // v3 — histórico COMPLETO da conta: todos os deals da mesma organização
     // (ganhos/perdidos + motivo), notas e atividades já tentadas em outros
     // deals. É a base da avaliação crítica da atividade atual. Sem organização,
     // cai para os outros deals do mesmo contato.
-    let accountDeals: any[] = [];
-    let accountNotes: any[] = [];
-    let accountActs: any[] = [];
+    let accountDeals: AccountDealRow[] = [];
+    let accountNotes: AccountNoteRow[] = [];
+    let accountActs: AccountActivityRow[] = [];
     {
       const dealsSel = 'pipedrive_id, title, status, amount, currency, won_date, lost_reason, pipedrive_add_time';
       if (deal.org_pipedrive_id) {
@@ -494,16 +746,16 @@ serve(async (req) => {
             .eq('client_id', clientId).eq('org_pipedrive_id', deal.org_pipedrive_id)
             .order('pipedrive_add_time', { ascending: false }).limit(8),
         ]);
-        accountDeals = dRes.data || [];
-        accountNotes = nRes.data || [];
+        accountDeals = (dRes.data || []) as AccountDealRow[];
+        accountNotes = (nRes.data || []) as AccountNoteRow[];
       } else if (deal.person_pipedrive_id) {
         const { data } = await supabase.from('pipedrive_deals').select(dealsSel)
           .eq('client_id', clientId).eq('person_pipedrive_id', deal.person_pipedrive_id)
           .neq('pipedrive_id', deal.pipedrive_id)
           .order('pipedrive_add_time', { ascending: false }).limit(15);
-        accountDeals = data || [];
+        accountDeals = (data || []) as AccountDealRow[];
       }
-      const otherDealIds = accountDeals.map((d: any) => d.pipedrive_id);
+      const otherDealIds = accountDeals.map(d => d.pipedrive_id);
       if (otherDealIds.length > 0) {
         const { data } = await supabase.from('pipedrive_activities')
           // `note` junto: o assunto diz que houve uma call, a nota diz o que
@@ -512,15 +764,15 @@ serve(async (req) => {
           .eq('client_id', clientId).in('deal_pipedrive_id', otherDealIds)
           .eq('done', true)
           .order('due_date', { ascending: false }).limit(12);
-        accountActs = data || [];
+        accountActs = (data || []) as AccountActivityRow[];
       }
     }
 
     // Canvas: objetivo da etapa + copy da cadência + objeções
-    let stageConfig: any = null;
-    let cadenceSteps: any[] = [];
-    let objections: any[] = [];
-    let pipelineStages: any[] = [];
+    let stageConfig: StageConfigRow | null = null;
+    let cadenceSteps: CadenceStepRow[] = [];
+    let objections: ObjectionRow[] = [];
+    let pipelineStages: PipelineStageRow[] = [];
     if (stage?.pipeline_id) {
       const { data: stagesData } = await supabase
         .from('pipedrive_stages')
@@ -528,7 +780,7 @@ serve(async (req) => {
         .eq('client_id', clientId)
         .eq('pipeline_id', stage.pipeline_id)
         .order('stage_order', { ascending: true });
-      pipelineStages = stagesData || [];
+      pipelineStages = (stagesData || []) as PipelineStageRow[];
     }
     if (stage?.pipeline_id) {
       const { data: canvas } = await supabase
@@ -540,13 +792,16 @@ serve(async (req) => {
         .maybeSingle();
       if (canvas) {
         const [cfg, flows, objs] = await Promise.all([
-          supabase.from('canvas_stage_config').select('id, objective, exit_validation').eq('canvas_id', canvas.id).eq('pipedrive_stage_id', deal.stage_id).maybeSingle().then((r: any) => r.data),
-          supabase.from('canvas_cadence_flows').select('id').eq('canvas_id', canvas.id).eq('is_active', true).then((r: any) => r.data || []),
-          supabase.from('canvas_objections').select('objection_text, response_template').eq('canvas_id', canvas.id).order('use_count', { ascending: false }).limit(5).then((r: any) => r.data || []),
+          supabase.from('canvas_stage_config').select('id, objective, exit_validation').eq('canvas_id', canvas.id).eq('pipedrive_stage_id', deal.stage_id).maybeSingle()
+            .then((r: QueryResult<StageConfigRow>) => r.data),
+          supabase.from('canvas_cadence_flows').select('id').eq('canvas_id', canvas.id).eq('is_active', true)
+            .then((r: QueryResult<CadenceFlowRow[]>) => r.data || []),
+          supabase.from('canvas_objections').select('objection_text, response_template').eq('canvas_id', canvas.id).order('use_count', { ascending: false }).limit(5)
+            .then((r: QueryResult<ObjectionRow[]>) => r.data || []),
         ]);
         stageConfig = cfg;
         objections = objs;
-        const flowIds = flows.map((f: any) => f.id);
+        const flowIds = flows.map(f => f.id);
         if (flowIds.length > 0) {
           const { data: steps } = await supabase
             .from('canvas_cadence_steps')
@@ -554,25 +809,27 @@ serve(async (req) => {
             .in('cadence_flow_id', flowIds)
             .order('day_number', { ascending: true })
             .limit(12);
-          cadenceSteps = steps || [];
+          cadenceSteps = (steps || []) as CadenceStepRow[];
         }
       }
     }
 
     // ---- Prompt ----
-    const bv = brandVoice || {};
+    const bv: BrandVoiceRow = brandVoice || {};
     // Comunicação da SalesOps com clientes finais é SEMPRE em inglês por padrão.
     const language = bv.language || 'en';
-    const learnedRules: { rule: string }[] = Array.isArray(bv.learned_rules) ? bv.learned_rules : [];
+    const learnedRules = Array.isArray(bv.learned_rules)
+      ? bv.learned_rules.filter(isLearnedRule)
+      : [];
     const historyLines = [
-      ...historyActs.map((a: any) =>
+      ...historyActs.map(a =>
         `- [atividade${a.done ? ' concluída' : ' aberta'}] ${a.due_date || ''} ${a.subject || a.type || ''}${a.note ? ` — ${stripHtml(String(a.note)).slice(0, 300)}` : ''}`),
-      ...notes.map((n: any) =>
+      ...notes.map(n =>
         `- [nota] ${(n.pipedrive_add_time || '').slice(0, 10)} ${n.user_name || ''}: ${stripHtml(String(n.content || '')).slice(0, 300)}`),
     ].join('\n');
 
     // v3 — bloco do histórico completo da conta (base da avaliação crítica)
-    const accountDealLines = accountDeals.map((d: any) => {
+    const accountDealLines = accountDeals.map(d => {
       const tag = d.status === 'won'
         ? `ganho${d.won_date ? ` em ${String(d.won_date).slice(0, 10)}` : ''}${d.amount ? `, ${d.amount} ${d.currency || ''}` : ''}`
         : d.status === 'lost'
@@ -580,9 +837,9 @@ serve(async (req) => {
           : `aberto${d.amount ? `, ${d.amount} ${d.currency || ''}` : ''}`;
       return `- [${tag}] ${d.title || 'sem título'}`;
     }).join('\n');
-    const accountNoteLines = accountNotes.map((n: any) =>
+    const accountNoteLines = accountNotes.map(n =>
       `- ${(n.pipedrive_add_time || '').slice(0, 10)} ${n.user_name || ''}: ${stripHtml(String(n.content || '')).slice(0, 200)}`).join('\n');
-    const accountActLines = accountActs.map((a: any) => {
+    const accountActLines = accountActs.map(a => {
       const note = a.note ? ` — ${stripHtml(String(a.note)).slice(0, 220)}` : '';
       return `- ${a.due_date || ''} [${a.type || 'task'}] ${a.subject || ''}${note}`;
     }).join('\n');
@@ -602,7 +859,7 @@ ${accountActLines || 'nenhuma'}`;
       Array.isArray(bv.dos) && bv.dos.length ? `  Sempre: ${bv.dos.join('; ')}.` : '',
       Array.isArray(bv.donts) && bv.donts.length ? `  Nunca: ${bv.donts.join('; ')}.` : '',
       Array.isArray(bv.example_messages) && bv.example_messages.length
-        ? `- Imite o estilo destes exemplos reais da conta:\n${bv.example_messages.map((e: any) => `  [${e.channel}] ${e.text}`).join('\n')}`
+        ? `- Imite o estilo destes exemplos reais da conta:\n${bv.example_messages.filter(isExampleMessage).map(e => `  [${e.channel}] ${e.text}`).join('\n')}`
         : '- Sem exemplos de estilo disponíveis — use tom profissional e humano.',
     ].filter(Boolean).join('\n');
 
@@ -661,7 +918,7 @@ ${learnedRules.map(r => `- ${r.rule}`).join('\n')}
     // O QUE A CONTA PODE OFERECER: ofertas cadastradas + termos comerciais.
     // Regra dura: a IA usa SÓ o que está aqui. Preço/condição fora desta lista
     // é invenção, e invenção em mensagem comercial vira promessa quebrada.
-    const offerLines = (offers || []).map((o: any) => {
+    const offerLines = (offers || []).map(o => {
       const parts = [o.title].filter(Boolean);
       if (o.description) parts.push(String(o.description).slice(0, 200));
       if (o.terms) parts.push(`condições: ${String(o.terms).slice(0, 200)}`);
@@ -799,14 +1056,14 @@ OBJETIVO DA ETAPA: ${stageConfig?.objective || 'não configurado'}
 CRITÉRIO PARA AVANÇAR: ${stageConfig?.exit_validation || 'não configurado'}
 
 ETAPAS DO PIPELINE (id: nome, em ordem; o deal está em "${stage?.name || '?'}"):
-${pipelineStages.length ? pipelineStages.map((s: any) => `- ${s.pipedrive_id}: ${s.name}`).join('\n') : 'não disponível — não sugira mudança de etapa'}
+${pipelineStages.length ? pipelineStages.map(s => `- ${s.pipedrive_id}: ${s.name}`).join('\n') : 'não disponível — não sugira mudança de etapa'}
 
 CADÊNCIA CONFIGURADA (templates da conta):
-${cadenceSteps.length ? cadenceSteps.map((s: any) => `- Dia ${s.day_number} [${s.channel}/${s.action_type}] ${s.subject || ''}: ${(s.copy_template || s.call_script || '').slice(0, 400)}`).join('\n') : 'nenhuma'}
+${cadenceSteps.length ? cadenceSteps.map(s => `- Dia ${s.day_number} [${s.channel}/${s.action_type}] ${s.subject || ''}: ${(s.copy_template || s.call_script || '').slice(0, 400)}`).join('\n') : 'nenhuma'}
 
 OBJEÇÕES COMUNS E RESPOSTAS DA CONTA (banco de respostas, NÃO é pauta desta mensagem):
 Use uma destas respostas SOMENTE se a objeção correspondente aparecer de fato na conversa acima. Nunca antecipe uma objeção que o lead não fez, e nunca use o conteúdo de uma resposta (preço, amostra, trial order, MOQ) como assunto da mensagem por conta própria.
-${objections.length ? objections.map((o: any) => `- se o lead disser "${o.objection_text}" → ${(o.response_template || '').slice(0, 200)}`).join('\n') : 'nenhuma'}
+${objections.length ? objections.map(o => `- se o lead disser "${o.objection_text}" → ${(o.response_template || '').slice(0, 200)}`).join('\n') : 'nenhuma'}
 
 HISTÓRICO RECENTE DO DEAL (mais novo primeiro):
 ${historyLines || 'sem histórico'}
@@ -862,7 +1119,7 @@ O QUE O VENDEDOR FEZ: trocou o objetivo para "${rotuloIntent(intentEscolhido)}" 
       });
     }
 
-    const data = await response.json();
+    const data = parseAnthropicResponse(await response.json());
 
     // Acumulado: se houver segunda tentativa (contato sem motivo), os tokens
     // dela entram no MESMO registro — senão o teto mensal contaria menos do
@@ -877,10 +1134,10 @@ O QUE O VENDEDOR FEZ: trocou o objetivo para "${rotuloIntent(intentEscolhido)}" 
       });
     }
 
-    const textBlock = (data.content || []).find((b: any) => b.type === 'text');
-    let parsed: any;
+    const textBlock = data.content.find(block => block.type === 'text');
+    let parsed: SuggestionPayload;
     try {
-      parsed = JSON.parse(textBlock?.text || '');
+      parsed = parseSuggestionPayload(JSON.parse(textBlock?.text || ''));
     } catch {
       throw new Error('A IA retornou um formato inválido. Tente novamente.');
     }
@@ -899,11 +1156,11 @@ ${instrucao}
 MENSAGEM RECUSADA (não repita este texto):
 ${String(recusada).slice(0, 1500)}`);
         if (!retry.ok) return null;
-        const retryData = await retry.json();
+        const retryData = parseAnthropicResponse(await retry.json());
         inTok += Number(retryData.usage?.input_tokens || 0);
         outTok += Number(retryData.usage?.output_tokens || 0);
-        const retryText = (retryData.content || []).find((b: any) => b.type === 'text');
-        const reparsed = JSON.parse(retryText?.text || '');
+        const retryText = retryData.content.find(block => block.type === 'text');
+        const reparsed = parseSuggestionPayload(JSON.parse(retryText?.text || ''));
         return reparsed?.suggested_message ? reparsed : null;
       } catch (e) {
         console.error('retry falhou; mantendo a mensagem anterior:', e);
@@ -956,7 +1213,7 @@ ${String(recusada).slice(0, 1500)}`);
 
     // RF10: só aceita etapa que exista no pipeline e seja diferente da atual
     const suggestedStage = pipelineStages.find(
-      (s: any) => s.pipedrive_id === String(parsed.suggested_stage_id || '') && s.pipedrive_id !== deal.stage_id,
+      s => s.pipedrive_id === String(parsed.suggested_stage_id || '') && s.pipedrive_id !== deal.stage_id,
     );
 
     // Persiste como rascunho (dono = usuário autenticado)

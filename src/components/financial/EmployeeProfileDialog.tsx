@@ -61,9 +61,45 @@ import {
 import { DocumentViewerDialog, type ViewerDoc } from './DocumentViewerDialog';
 import { toWhatsAppNumber } from '@/lib/whatsapp';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { type FinancialDatabase } from './financialDatabase';
 
 // contract_drafts ainda não está no types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as FinancialDatabase;
+
+interface EmployeeProfileRow {
+  id: string;
+  full_name: string | null;
+  email: string;
+  birthday: string | null;
+  is_active: boolean | string | null;
+  created_at: string | null;
+  sales_function: string | null;
+  phone: string | null;
+}
+
+interface EmployeeContractDraft {
+  data_inicio: string | null;
+  nome_completo: string | null;
+  role: string | null;
+  contract_type: string | null;
+  contratada_nome: string | null;
+  contratada_cnpj: string | null;
+  contratada_endereco: string | null;
+  telefone: string | null;
+  valor_mensal: number | string | null;
+  cidade_assinatura: string | null;
+  pj_apos_entrada: boolean | null;
+  pj_data_abertura: string | null;
+}
+
+interface EmployeeFinancialDocument {
+  id: string;
+  name: string;
+  type: string;
+  reference_month: string | null;
+  file_path: string | null;
+  external_url?: string | null;
+}
 
 export interface EmployeeProfileTarget {
   id: string;
@@ -147,7 +183,7 @@ function DocCell({
   onOpen,
   onPick,
 }: {
-  doc: Record<string, any> | null;
+  doc: EmployeeFinancialDocument | null;
   busy: boolean;
   emptyLabel: string;
   filledLabel: string;
@@ -253,7 +289,7 @@ function DocListRow({
   onOpen,
   onReplace,
 }: {
-  doc: Record<string, any>;
+  doc: EmployeeFinancialDocument;
   onOpen: () => void;
   onReplace?: () => void;
 }) {
@@ -324,23 +360,23 @@ export function EmployeeProfileDialog({ target, onOpenChange, onDocumentsChanged
         // Via `db`: profiles.phone é coluna nova e ainda não está no types.ts
         // gerado, o que derrubaria a checagem do select inteiro.
         db
-          .from('profiles')
+          .from<EmployeeProfileRow>('profiles')
           .select('id, full_name, email, birthday, is_active, created_at, sales_function, phone')
           .eq('id', target!.id)
           .maybeSingle(),
         supabase.from('user_roles').select('role').eq('user_id', target!.id),
-        db.from('contract_drafts').select('*').eq('profile_id', target!.id).maybeSingle(),
+        db.from<EmployeeContractDraft>('contract_drafts').select('*').eq('profile_id', target!.id).maybeSingle(),
         supabase
-          .from('financial_documents')
+          .from<EmployeeFinancialDocument>('financial_documents')
           .select('id, name, type, reference_month, file_path')
           .eq('user_id', target!.id)
           .order('reference_month', { ascending: false }),
       ]);
       return {
-        profile: profileRes.data as Record<string, any> | null,
+        profile: profileRes.data,
         roles: (rolesRes.data ?? []).map((r: { role: string }) => r.role),
-        draft: (draftRes.data ?? null) as Record<string, any> | null,
-        docs: (docsRes.data ?? []) as Record<string, any>[],
+        draft: draftRes.data,
+        docs: docsRes.data ?? [],
       };
     },
   });
@@ -489,7 +525,7 @@ export function EmployeeProfileDialog({ target, onOpenChange, onDocumentsChanged
   // banco e recibo de plataforma de pagamento quase sempre recusam ser exibidos
   // embutidos, e o modal viraria tela branca.
   const [viewing, setViewing] = useState<ViewerDoc | null>(null);
-  const openDocument = (doc: Record<string, any>) => {
+  const openDocument = (doc: EmployeeFinancialDocument) => {
     if (doc.external_url) {
       window.open(doc.external_url, '_blank', 'noopener');
       return;
@@ -504,14 +540,14 @@ export function EmployeeProfileDialog({ target, onOpenChange, onDocumentsChanged
   const [pending, setPending] = useState<{
     monthKey: string | null;
     type: UploadDocType;
-    replacing: Record<string, any> | null;
+    replacing: EmployeeFinancialDocument | null;
   } | null>(null);
   const [busyCell, setBusyCell] = useState<string | null>(null);
 
   const pickFile = (
     monthKey: string | null,
     type: UploadDocType,
-    replacing: Record<string, any> | null,
+    replacing: EmployeeFinancialDocument | null,
   ) => {
     setPending({ monthKey, type, replacing });
     pickRef.current?.click();
@@ -521,11 +557,11 @@ export function EmployeeProfileDialog({ target, onOpenChange, onDocumentsChanged
   // por uma caixa que oferece os dois caminhos.
   const [linkTarget, setLinkTarget] = useState<{
     monthKey: string;
-    replacing: Record<string, any> | null;
+    replacing: EmployeeFinancialDocument | null;
   } | null>(null);
   const [linkValue, setLinkValue] = useState('');
 
-  const pickComprovante = (monthKey: string, replacing: Record<string, any> | null) => {
+  const pickComprovante = (monthKey: string, replacing: EmployeeFinancialDocument | null) => {
     setLinkValue(replacing?.external_url ?? '');
     setLinkTarget({ monthKey, replacing });
   };

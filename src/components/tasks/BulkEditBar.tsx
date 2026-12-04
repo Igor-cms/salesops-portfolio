@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { X, Flag, User, Building2, Calendar } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import type { Task } from '@/hooks/useTasks';
 
 interface Client {
   id: string;
@@ -16,21 +17,24 @@ interface SalesRep {
   email: string;
 }
 
+type EditableTaskField = 'assigned_to' | 'priority' | 'client_id' | 'due_date';
+type TaskBulkUpdates = Pick<Partial<Task>, EditableTaskField>;
+
 interface BulkEditBarProps {
   selectedCount: number;
   clients: Client[];
   salesReps: SalesRep[];
-  onApply: (updates: Record<string, any>) => void;
+  onApply: (updates: TaskBulkUpdates) => void;
   onClearSelection: () => void;
 }
 
 export function BulkEditBar({ selectedCount, clients, salesReps, onApply, onClearSelection }: BulkEditBarProps) {
-  const [field, setField] = useState<string>('');
+  const [field, setField] = useState<EditableTaskField | ''>('');
   const [value, setValue] = useState<string>('');
 
   const handleApply = () => {
     if (!field || !value) return;
-    const updates: Record<string, any> = {};
+    const updates: TaskBulkUpdates = {};
     if (field === 'assigned_to') updates.assigned_to = value;
     if (field === 'priority') updates.priority = value;
     if (field === 'client_id') updates.client_id = value;
@@ -54,7 +58,10 @@ export function BulkEditBar({ selectedCount, clients, salesReps, onApply, onClea
             {selectedCount} task{selectedCount !== 1 ? 's' : ''} selected
           </span>
 
-          <Select value={field} onValueChange={(v) => { setField(v); setValue(''); }}>
+          <Select value={field} onValueChange={(v) => {
+            if (v === 'assigned_to' || v === 'priority' || v === 'client_id' || v === 'due_date') setField(v);
+            setValue('');
+          }}>
             <SelectTrigger className="w-[150px] h-9 text-sm">
               <SelectValue placeholder="Edit field..." />
             </SelectTrigger>

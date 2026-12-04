@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 
 /**
  * Lightweight CSS-only confetti burst, using SalesOps's amber palette.
@@ -11,6 +11,8 @@ const COLORS = [
   "hsl(35 80% 45%)",  // accent
   "hsl(0 0% 100%)",   // white sparkle
 ];
+
+type ConfettiStyle = CSSProperties & { "--spin": string };
 
 export function BirthdayConfetti({ count = 80 }: { count?: number }) {
   const pieces = useMemo(
@@ -34,11 +36,8 @@ export function BirthdayConfetti({ count = 80 }: { count?: number }) {
       aria-hidden
       className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg"
     >
-      {pieces.map((p) => (
-        <span
-          key={p.i}
-          className="absolute top-0 block"
-          style={{
+      {pieces.map((p) => {
+        const style: ConfettiStyle = {
             left: `${p.left}%`,
             width: `${p.size}px`,
             height: `${p.size * 0.4}px`,
@@ -47,11 +46,17 @@ export function BirthdayConfetti({ count = 80 }: { count?: number }) {
             transform: `rotate(${p.rot}deg)`,
             animation: `birthday-confetti-fall ${p.duration}s cubic-bezier(0.25,0.7,0.4,1) ${p.delay}s forwards`,
             // pass spin to keyframes via CSS var
-            ["--spin" as any]: `${p.spin}deg`,
+            "--spin": `${p.spin}deg`,
             opacity: 0,
-          }}
-        />
-      ))}
+        };
+        return (
+          <span
+            key={p.i}
+            className="absolute top-0 block"
+            style={style}
+          />
+        );
+      })}
       <style>{`
         @keyframes birthday-confetti-fall {
           0% { transform: translate3d(0,-20px,0) rotate(0deg); opacity: 0; }

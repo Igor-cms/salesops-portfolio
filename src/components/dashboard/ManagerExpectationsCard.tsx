@@ -59,7 +59,7 @@ export default function ManagerExpectationsCard({ clientId }: Props) {
           from_user_id
         `)
         .eq('to_user_id', user.id)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('created_at', { ascending: false })
         .limit(5);
 

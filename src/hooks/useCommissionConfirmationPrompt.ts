@@ -8,9 +8,10 @@ import { format, startOfMonth, subMonths } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { isWithinCommissionWindow } from '@/lib/businessDays';
 import { isLegacyCommissionMonth } from '@/lib/commissionCheck';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // Tabela nova, ainda fora do types.ts gerado — ver useCommissionConfirmations.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
 
 export function useCommissionConfirmationPrompt(userId: string | undefined) {
   const [shouldAsk, setShouldAsk] = useState(false);
@@ -25,7 +26,7 @@ export function useCommissionConfirmationPrompt(userId: string | undefined) {
     if (isLegacyCommissionMonth(referenceMonth)) return;
 
     const { data, error } = await db
-      .from('commission_confirmations')
+      .from<{ employee_status: string | null }>('commission_confirmations')
       .select('employee_status')
       .eq('profile_id', userId)
       .eq('reference_month', format(referenceMonth, 'yyyy-MM-dd'))

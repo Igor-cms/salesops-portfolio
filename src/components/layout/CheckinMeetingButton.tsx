@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 
 interface MeetingSlot {
   label: string;
@@ -56,6 +57,32 @@ const DISCORD_WEB = 'https://discord.com/app';
 /** Quanto esperar pelo aplicativo antes de desistir e abrir o site. */
 const APP_FALLBACK_DELAY = 2000;
 
+function isRecord(value: Json | undefined): value is { [key: string]: Json | undefined } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function mergeMeetingSlot(value: Json | undefined, fallback: MeetingSlot): MeetingSlot {
+  if (!isRecord(value)) return fallback;
+
+  const days = value.days;
+  const startHour = value.startHour;
+  const startMinute = value.startMinute;
+  return {
+    label: typeof value.label === 'string' ? value.label : fallback.label,
+    link: typeof value.link === 'string' ? value.link : fallback.link,
+    startHour: typeof startHour === 'number' && Number.isInteger(startHour) && startHour >= 0 && startHour <= 23
+      ? startHour
+      : fallback.startHour,
+    startMinute: typeof startMinute === 'number' && Number.isInteger(startMinute) && startMinute >= 0 && startMinute <= 59
+      ? startMinute
+      : fallback.startMinute,
+    days: Array.isArray(days) && days.every((day): day is number =>
+      typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6)
+      ? days
+      : fallback.days,
+  };
+}
+
 const WEEKDAY_INDEX: Record<string, number> = {
   Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
 };
@@ -90,17 +117,18 @@ export function CheckinMeetingButton() {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const { data } = await (supabase as any)
+      const { data } = await supabase
         .from('app_settings')
         .select('value')
         .eq('key', 'meeting_links')
         .maybeSingle();
       if (!cancelled && data?.value) {
-        const v = data.value as Partial<MeetingLinksConfig>;
+        const settings = data.value;
+        const v: { [key: string]: Json | undefined } = isRecord(settings) ? settings : {};
         setConfig({
-          checkin: { ...DEFAULT_CONFIG.checkin, ...(v.checkin || {}) },
-          checkout: { ...DEFAULT_CONFIG.checkout, ...(v.checkout || {}) },
-          checkout_friday: { ...DEFAULT_CONFIG.checkout_friday, ...(v.checkout_friday || {}) },
+          checkin: mergeMeetingSlot(v.checkin, DEFAULT_CONFIG.checkin),
+          checkout: mergeMeetingSlot(v.checkout, DEFAULT_CONFIG.checkout),
+          checkout_friday: mergeMeetingSlot(v.checkout_friday, DEFAULT_CONFIG.checkout_friday),
         });
       }
     };

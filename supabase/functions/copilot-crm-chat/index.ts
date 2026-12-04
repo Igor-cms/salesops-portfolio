@@ -20,6 +20,31 @@ const PRICE_IN_PER_MTOK = 5;
 const PRICE_OUT_PER_MTOK = 25;
 const MAX_TOOL_ROUNDS = 6;
 
+type SupabaseClientInstance = ReturnType<typeof createClient>;
+type DbRow = Record<string, unknown>;
+type SeriesEntry = { revenue: number; won: number; prospects: number; meetings: number };
+type ChatMessage = { role: 'assistant' | 'user'; content: string | DbRow[] };
+
+function isRecord(value: unknown): value is DbRow {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toRecord(value: unknown): DbRow {
+  return isRecord(value) ? value : {};
+}
+
+function toRows(value: unknown): DbRow[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
@@ -177,14 +202,14 @@ const PROPOSAL_TOOLS = new Set(['propose_deal_update', 'propose_activity', 'prop
 // Enriquece o rascunho com os nomes que a pessoa reconhece (deal, etapa atual,
 // etapa proposta) — o front mostra "de X para Y", não ids soltos.
 async function describeProposalTarget(
-  supabase: any,
+  supabase: SupabaseClientInstance,
   clientId: string,
   stageNames: Map<string, string>,
   kind: string,
-  input: any,
-): Promise<any> {
+  input: DbRow,
+): Promise<DbRow> {
   const dealId = String(input?.deal_pipedrive_id || '');
-  let deal: any = null;
+  let deal: DbRow | null = null;
   if (dealId) {
     const { data } = await supabase
       .from('pipedrive_deals')
@@ -192,7 +217,7 @@ async function describeProposalTarget(
       .eq('client_id', clientId)
       .eq('pipedrive_id', dealId)
       .maybeSingle();
-    deal = data;
+    deal = isRecord(data) ? data : null;
   }
   return {
     kind,
@@ -204,7 +229,7 @@ async function describeProposalTarget(
     current: deal
       ? {
           stage_id: deal.stage_id,
-          stage_name: deal.stage_id ? stageNames.get(deal.stage_id) ?? null : null,
+          stage_name: deal.stage_id ? stageNames.get(String(deal.stage_id)) ?? null : null,
           amount: deal.amount,
           currency: deal.currency,
           expected_close_date: deal.expected_close_date,
@@ -216,13 +241,13 @@ async function describeProposalTarget(
 }
 
 async function runTool(
-  supabase: any,
+  supabase: SupabaseClientInstance,
   clientId: string,
   stageNames: Map<string, string>,
   name: string,
-  input: any,
+  input: DbRow,
 ): Promise<string> {
-  const lim = (v: any, def: number, max: number) =>
+  const lim = (v: unknown, def: number, max: number) =>
     Math.min(Math.max(parseInt(String(v || def), 10) || def, 1), max);
 
   if (name === 'account_metrics') {
@@ -248,13 +273,13 @@ async function runTool(
       openQ = openQ.ilike('organization_name', s);
     }
     const [won, lost, open] = await Promise.all([wonQ, lostQ, openQ]);
-    const wonRows = won.data || [];
-    const lostRows = lost.data || [];
-    const openRows = open.data || [];
-    const wonRevenue = wonRows.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0);
+    const wonRows = toRows(won.data);
+    const lostRows = toRows(lost.data);
+    const openRows = toRows(open.data);
+    const wonRevenue = wonRows.reduce((s, d) => s + (Number(d.amount) || 0), 0);
     const lostReasons: Record<string, number> = {};
     for (const d of lostRows) {
-      const r = (d.lost_reason || 'sem motivo registrado').trim();
+      const r = (textValue(d.lost_reason) || 'sem motivo registrado').trim();
       lostReasons[r] = (lostReasons[r] || 0) + 1;
     }
     return JSON.stringify({
@@ -266,7 +291,7 @@ async function runTool(
         count: lostRows.length,
         top_reasons: Object.entries(lostReasons).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, count]) => ({ reason, count })),
       },
-      open: { count: openRows.length, total_value: openRows.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0) },
+      open: { count: openRows.length, total_value: openRows.reduce((s, d) => s + (Number(d.amount) || 0), 0) },
       win_rate: (wonRows.length + lostRows.length) > 0 ? Math.round((wonRows.length / (wonRows.length + lostRows.length)) * 100) : null,
     });
   }
@@ -283,14 +308,14 @@ async function runTool(
       q = q.or(`title.ilike.%${s}%,organization_name.ilike.%${s}%`);
     }
     const { data } = await q;
-    return JSON.stringify((data || []).map((d: any) => ({
+    return JSON.stringify(toRows(data).map((d) => ({
       pipedrive_id: d.pipedrive_id,
       title: d.title,
       org: d.organization_name,
       amount: d.amount, currency: d.currency,
       status: d.status,
       stage: stageNames.get(String(d.stage_id)) || d.stage_id,
-      created: (d.pipedrive_add_time || '').slice(0, 10),
+      created: textValue(d.pipedrive_add_time).slice(0, 10),
       won_date: d.won_date || null,
       lost_reason: d.lost_reason || null,
       expected_close: d.expected_close_date || null,
@@ -312,15 +337,17 @@ async function runTool(
         .eq('client_id', clientId).eq('deal_pipedrive_id', dealId)
         .order('pipedrive_add_time', { ascending: false }).limit(10),
     ]);
-    if (!deal.data) return JSON.stringify({ error: 'deal não encontrado' });
+    const planningRow = isRecord(planning.data) ? planning.data : null;
+    const dealRow = isRecord(deal.data) ? deal.data : null;
+    if (!dealRow) return JSON.stringify({ error: 'deal não encontrado' });
     return JSON.stringify({
-      deal: { ...deal.data, stage: stageNames.get(String(deal.data.stage_id)) || deal.data.stage_id },
-      activities: (acts.data || []).map((a: any) => ({
+      deal: { ...dealRow, stage: stageNames.get(String(dealRow.stage_id)) || dealRow.stage_id },
+      activities: toRows(acts.data).map((a) => ({
         date: a.due_date, type: a.type, subject: a.subject, done: a.done,
         note: a.note ? stripHtml(String(a.note)).slice(0, 250) : null,
       })),
-      notes: (notes.data || []).map((n: any) => ({
-        date: (n.pipedrive_add_time || '').slice(0, 10), by: n.user_name,
+      notes: toRows(notes.data).map((n) => ({
+        date: (textValue(n.pipedrive_add_time)).slice(0, 10), by: n.user_name,
         content: stripHtml(String(n.content || '')).slice(0, 250),
       })),
     });
@@ -334,31 +361,33 @@ async function runTool(
       .limit(lim(input?.limit, 12, 20));
     if (input?.only_open === true) q = q.eq('done', false);
     const { data } = await q;
-    const acts = data || [];
-    const dealIds = Array.from(new Set(acts.map((a: any) => a.deal_pipedrive_id).filter(Boolean)));
+    const acts = toRows(data);
+    const dealIds = Array.from(new Set(acts.map((a) => a.deal_pipedrive_id).filter(Boolean).map(String)));
     const titles = new Map<string, string>();
     if (dealIds.length > 0) {
       const { data: deals } = await supabase.from('pipedrive_deals')
         .select('pipedrive_id, title, organization_name')
         .eq('client_id', clientId).in('pipedrive_id', dealIds);
-      (deals || []).forEach((d: any) => titles.set(String(d.pipedrive_id), d.organization_name || d.title || ''));
+      toRows(deals).forEach((d) => titles.set(String(d.pipedrive_id), textValue(d.organization_name || d.title)));
     }
-    return JSON.stringify(acts.map((a: any) => ({
+    return JSON.stringify(acts.map((a) => ({
       date: a.due_date, type: a.type, subject: a.subject, done: a.done,
       deal: a.deal_pipedrive_id ? (titles.get(String(a.deal_pipedrive_id)) || a.deal_pipedrive_id) : null,
     })));
   }
 
   if (name === 'funnel_snapshot') {
-    const { data: clientRow } = await supabase.from('clients')
+    const { data: clientData } = await supabase.from('clients')
       .select('pipedrive_pipeline_id').eq('id', clientId).maybeSingle();
+    const clientRow = toRecord(clientData);
     let q = supabase.from('pipedrive_deals')
       .select('amount, stage_id, pipeline_id')
       .eq('client_id', clientId).eq('status', 'open').limit(2000);
-    if (clientRow?.pipedrive_pipeline_id) q = q.eq('pipeline_id', clientRow.pipedrive_pipeline_id);
+    const pipelineId = textValue(clientRow.pipedrive_pipeline_id);
+    if (pipelineId) q = q.eq('pipeline_id', pipelineId);
     const { data } = await q;
     const byStage: Record<string, { count: number; value: number }> = {};
-    for (const d of data || []) {
+    for (const d of toRows(data)) {
       const k = String(d.stage_id);
       byStage[k] = byStage[k] || { count: 0, value: 0 };
       byStage[k].count += 1;
@@ -375,9 +404,9 @@ async function runTool(
     const monthStartDate = monthStart.toISOString().slice(0, 10);
     const d30 = new Date(Date.now() - 30 * 86400_000).toISOString();
 
-    const { data: clientRow } = await supabase.from('clients')
+    const { data: clientData } = await supabase.from('clients')
       .select('pipedrive_pipeline_id').eq('id', clientId).maybeSingle();
-    const pipelineId = clientRow?.pipedrive_pipeline_id || null;
+    const pipelineId = textValue(toRecord(clientData).pipedrive_pipeline_id) || null;
 
     let openQ = supabase.from('pipedrive_deals')
       .select('pipedrive_id, title, organization_name, amount, currency, stage_id, pipedrive_update_time')
@@ -407,9 +436,9 @@ async function runTool(
         .gte('due_date', d30.slice(0, 10)).limit(2000),
     ]);
 
-    const open = openDeals.data || [];
+    const open = toRows(openDeals.data);
     // Órfãos: abertos sem NENHUMA atividade aberta agendada
-    const openIds = open.map((d: any) => d.pipedrive_id);
+    const openIds = open.map((d) => String(d.pipedrive_id ?? ''));
     const withNext = new Set<string>();
     for (let i = 0; i < openIds.length; i += 300) {
       const chunk = openIds.slice(i, i + 300);
@@ -417,16 +446,16 @@ async function runTool(
         .select('deal_pipedrive_id')
         .eq('client_id', clientId).eq('done', false)
         .in('deal_pipedrive_id', chunk).limit(1000);
-      (data || []).forEach((a: any) => withNext.add(String(a.deal_pipedrive_id)));
+      toRows(data).forEach((a) => withNext.add(String(a.deal_pipedrive_id)));
     }
-    const daysSince = (iso?: string | null) =>
-      iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400_000) : null;
-    const orphans = open.filter((d: any) => !withNext.has(String(d.pipedrive_id)));
-    const stalled = open.filter((d: any) => (daysSince(d.pipedrive_update_time) ?? 0) > 30);
+    const daysSince = (iso: unknown) =>
+      typeof iso === 'string' && iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400_000) : null;
+    const orphans = open.filter((d) => !withNext.has(String(d.pipedrive_id)));
+    const stalled = open.filter((d) => (daysSince(d.pipedrive_update_time) ?? 0) > 30);
     const topOrphans = [...orphans]
-      .sort((a: any, b: any) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
+      .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
       .slice(0, 5)
-      .map((d: any) => ({
+      .map((d) => ({
         title: d.title, org: d.organization_name, amount: d.amount,
         stage: stageNames.get(String(d.stage_id)) || d.stage_id,
         days_without_update: daysSince(d.pipedrive_update_time),
@@ -434,15 +463,15 @@ async function runTool(
 
     // Mix de atividades concluídas (30d) por tipo
     const mix: Record<string, number> = {};
-    for (const a of doneActs30.data || []) {
-      const t = a.type || 'outro';
+    for (const a of toRows(doneActs30.data)) {
+      const t = textValue(a.type) || 'outro';
       mix[t] = (mix[t] || 0) + 1;
     }
 
     // Etapas do pipeline sem objetivo/cadência no canvas
     let stagesWithoutConfig: string[] = [];
     if (pipelineId) {
-      const [{ data: pipeStages }, { data: canvas }] = await Promise.all([
+      const [{ data: pipeStages }, { data: canvasData }] = await Promise.all([
         supabase.from('pipedrive_stages')
           .select('pipedrive_id, name').eq('client_id', clientId)
           .eq('pipeline_id', pipelineId).order('stage_order', { ascending: true }),
@@ -450,29 +479,31 @@ async function runTool(
           .select('id').eq('client_id', clientId)
           .eq('pipeline_id', pipelineId).eq('is_active', true).maybeSingle(),
       ]);
+      const canvas = isRecord(canvasData) ? canvasData : null;
       if (canvas) {
         const { data: cfgs } = await supabase.from('canvas_stage_config')
-          .select('pipedrive_stage_id').eq('canvas_id', canvas.id);
-        const configured = new Set((cfgs || []).map((c: any) => String(c.pipedrive_stage_id)));
-        stagesWithoutConfig = (pipeStages || [])
-          .filter((s: any) => !configured.has(String(s.pipedrive_id)))
-          .map((s: any) => s.name);
+          .select('pipedrive_stage_id').eq('canvas_id', String(canvas.id));
+        const configured = new Set(toRows(cfgs).map((c) => String(c.pipedrive_stage_id)));
+        stagesWithoutConfig = toRows(pipeStages)
+          .filter((s) => !configured.has(String(s.pipedrive_id)))
+          .map((s) => textValue(s.name));
       } else {
         stagesWithoutConfig = ['(canvas de vendas não configurado para este pipeline)'];
       }
     }
 
-    const wonRows = wonMonth.data || [];
-    const wonRevenue = wonRows.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0);
+    const wonRows = toRows(wonMonth.data);
+    const planningRow = isRecord(planning.data) ? planning.data : null;
+    const wonRevenue = wonRows.reduce((s, d) => s + (Number(d.amount) || 0), 0);
     return JSON.stringify({
       month: monthStartDate.slice(0, 7),
       planning_vs_actual: {
-        revenue: { target: planning.data?.revenue_target ?? null, actual: wonRevenue, won_deals: wonRows.length },
-        meetings_created: { target: planning.data?.meetings_target ?? null, actual: meetingsMonth.count ?? 0 },
-        new_prospects: { target: planning.data?.expected_prospects ?? null, actual: newDealsMonth.count ?? 0 },
-        has_planning: !!planning.data,
+        revenue: { target: planningRow?.revenue_target ?? null, actual: wonRevenue, won_deals: wonRows.length },
+        meetings_created: { target: planningRow?.meetings_target ?? null, actual: meetingsMonth.count ?? 0 },
+        new_prospects: { target: planningRow?.expected_prospects ?? null, actual: newDealsMonth.count ?? 0 },
+        has_planning: !!planningRow,
       },
-      open_deals: { total: open.length, total_value: open.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0) },
+      open_deals: { total: open.length, total_value: open.reduce((s, d) => s + (Number(d.amount) || 0), 0) },
       orphans_no_next_activity: { count: orphans.length, top_by_value: topOrphans },
       stalled_over_30d: { count: stalled.length },
       activity_mix_last_30d: mix,
@@ -513,34 +544,35 @@ async function runTool(
     ]);
 
     // Série mensal (yyyy-MM → agregados)
-    const series: Record<string, { revenue: number; won: number; prospects: number; meetings: number }> = {};
+    const series: Record<string, SeriesEntry> = {};
     const ensure = (k: string) => (series[k] = series[k] || { revenue: 0, won: 0, prospects: 0, meetings: 0 });
     const leadTimes: number[] = [];
-    for (const d of won.data || []) {
+    for (const d of toRows(won.data)) {
       if (!d.won_date) continue;
-      const s = ensure(monthKey(String(d.won_date)));
+      const wonDate = String(d.won_date);
+      const s = ensure(monthKey(wonDate));
       s.revenue += Number(d.amount) || 0;
       s.won += 1;
       if (d.pipedrive_add_time) {
-        const days = (new Date(d.won_date).getTime() - new Date(d.pipedrive_add_time).getTime()) / 86400_000;
+        const days = (new Date(wonDate).getTime() - new Date(String(d.pipedrive_add_time)).getTime()) / 86400_000;
         if (days >= 0 && days < 400) leadTimes.push(days);
       }
     }
-    for (const d of created.data || []) {
+    for (const d of toRows(created.data)) {
       if (d.pipedrive_add_time) ensure(monthKey(String(d.pipedrive_add_time))).prospects += 1;
     }
-    for (const m of meetings.data || []) {
+    for (const m of toRows(meetings.data)) {
       if (m.created_at) ensure(monthKey(String(m.created_at))).meetings += 1;
     }
 
     const curKey = `${curYear}-${String(curMonth).padStart(2, '0')}`;
     const monthsSorted = Object.keys(series).sort();
     const pastMonths = monthsSorted.filter((k) => k < curKey);
-    const avg = (keys: string[], f: (s: any) => number) =>
+    const avg = (keys: string[], f: (s: SeriesEntry) => number) =>
       keys.length ? Math.round((keys.reduce((sum, k) => sum + f(series[k]), 0) / keys.length) * 100) / 100 : null;
     const last3 = pastMonths.slice(-3);
-    const wonRows = won.data || [];
-    const totalWonRevenue = wonRows.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0);
+    const wonRows = toRows(won.data);
+    const totalWonRevenue = wonRows.reduce((s, d) => s + (Number(d.amount) || 0), 0);
     const aov6m = wonRows.length ? Math.round((totalWonRevenue / wonRows.length) * 100) / 100 : null;
     const winRate = (wonRows.length + (lostCount.count || 0)) > 0
       ? Math.round((wonRows.length / (wonRows.length + (lostCount.count || 0))) * 100)
@@ -550,7 +582,7 @@ async function runTool(
       : null;
 
     // Matemática reversa da meta de receita do mês (pelo histórico)
-    const target = Number(planning.data?.revenue_target) || null;
+    const target = Number(planningRow?.revenue_target) || null;
     const neededWon = target && aov6m ? Math.ceil(target / aov6m) : null;
     const neededProspects = neededWon && winRate ? Math.ceil(neededWon / (winRate / 100)) : null;
 
@@ -570,14 +602,14 @@ async function runTool(
       current_month: {
         month: curKey,
         pct_of_month_elapsed: Math.round((now.getUTCDate() / daysInMonth) * 100),
-        targets: planning.data || null,
+        targets: planningRow,
         actual: cur,
       },
       reverse_math_for_revenue_target: target
         ? { revenue_target: target, needed_won_deals: neededWon, needed_new_prospects: neededProspects, based_on: 'AOV 6m e win rate 6m' }
         : { note: 'sem meta de receita no planejamento deste mês' },
       caveats: {
-        prospects_capped: (created.data || []).length >= 5000 ? 'contagem de prospects pode estar truncada em 5000' : null,
+        prospects_capped: toRows(created.data).length >= 5000 ? 'contagem de prospects pode estar truncada em 5000' : null,
       },
     });
   }
@@ -605,8 +637,10 @@ serve(async (req) => {
     }
     const userId = userData.user.id;
 
-    const { clientId, messages } = await req.json();
-    if (!clientId || !Array.isArray(messages) || messages.length === 0) {
+    const requestBody = toRecord(await req.json());
+    const clientId = requestBody.clientId;
+    const messages = requestBody.messages;
+    if (typeof clientId !== 'string' || !clientId || !isUnknownArray(messages) || messages.length === 0) {
       return new Response(JSON.stringify({ error: 'clientId e messages são obrigatórios' }), {
         status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -620,8 +654,8 @@ serve(async (req) => {
       .select('id').eq('client_id', clientId).eq('user_id', userId).maybeSingle();
     const { data: roleRows } = await supabase
       .from('user_roles').select('role').eq('user_id', userId);
-    const roles = (roleRows || []).map((r: any) => r.role);
-    const isPrivileged = roles.some((r: string) => ['manager', 'owner', 'developer'].includes(r));
+    const roles = toRows(roleRows).map((r) => textValue(r.role));
+    const isPrivileged = roles.some((r) => ['manager', 'owner', 'developer'].includes(r));
     if ((!assignment && !isPrivileged) || roles.includes('client')) {
       return new Response(JSON.stringify({ error: 'Sem acesso a este cliente' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -631,7 +665,7 @@ serve(async (req) => {
     // Teto mensal de IA
     const { data: monthRows } = await supabase
       .from('ai_usage_log').select('estimated_cost_usd').gte('created_at', monthStartIso());
-    const spentThisMonth = (monthRows || []).reduce((acc: number, r: any) => acc + Number(r.estimated_cost_usd || 0), 0);
+    const spentThisMonth = toRows(monthRows).reduce((acc, r) => acc + Number(r.estimated_cost_usd || 0), 0);
     if (spentThisMonth >= AI_MONTHLY_BUDGET_USD) {
       return new Response(JSON.stringify({
         error: `Orçamento mensal de IA atingido (US$ ${spentThisMonth.toFixed(2)} de ${AI_MONTHLY_BUDGET_USD}).`,
@@ -639,30 +673,37 @@ serve(async (req) => {
     }
 
     // Contexto fixo: nome da conta + mapa de etapas (barato, evita id cru nas respostas)
-    const [{ data: clientRow }, { data: stages }] = await Promise.all([
+    const [{ data: clientData }, { data: stages }] = await Promise.all([
       supabase.from('clients').select('name').eq('id', clientId).maybeSingle(),
       supabase.from('pipedrive_stages').select('pipedrive_id, name').eq('client_id', clientId),
     ]);
-    const stageNames = new Map<string, string>((stages || []).map((s: any) => [String(s.pipedrive_id), s.name]));
+    const clientRow = toRecord(clientData);
+    const stageNames = new Map<string, string>(toRows(stages).map((s): [string, string] => [
+      String(s.pipedrive_id),
+      textValue(s.name),
+    ]));
 
     const template = await getPromptTemplate(supabase, 'copilot-crm-chat.system', clientId, DEFAULT_SYSTEM_TEMPLATE);
     const systemPrompt = renderTemplate(template, {
-      client_name: clientRow?.name || '',
+      client_name: textValue(clientRow.name),
       today: new Date().toISOString().slice(0, 10),
     });
 
     // Histórico do chat vem do front (stateless): últimas 12 mensagens, capadas
-    const convo: any[] = messages.slice(-12).map((m: any) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: String(m.content || '').slice(0, 4000),
-    }));
+    const convo: ChatMessage[] = messages.slice(-12).map((message) => {
+      const m = toRecord(message);
+      return {
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: String(m.content || '').slice(0, 4000),
+      };
+    });
 
     // ---- Tool-loop ----
     const llmStartedAt = Date.now();
     let totalIn = 0;
     let totalOut = 0;
     const toolsUsed: string[] = [];
-    const proposals: any[] = [];
+    const proposals: DbRow[] = [];
     let finalText = '';
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -696,9 +737,10 @@ serve(async (req) => {
         });
       }
 
-      const data = await response.json();
-      totalIn += Number(data.usage?.input_tokens || 0);
-      totalOut += Number(data.usage?.output_tokens || 0);
+      const data = toRecord(await response.json());
+      const usage = toRecord(data.usage);
+      totalIn += Number(usage.input_tokens || 0);
+      totalOut += Number(usage.output_tokens || 0);
 
       if (data.stop_reason === 'refusal') {
         return new Response(JSON.stringify({ error: 'A IA recusou processar este conteúdo.' }), {
@@ -706,18 +748,21 @@ serve(async (req) => {
         });
       }
 
-      const toolUses = (data.content || []).filter((b: any) => b.type === 'tool_use');
+      const contentBlocks = toRows(data.content);
+      const toolUses = contentBlocks.filter((block) =>
+        block.type === 'tool_use' && typeof block.name === 'string' && typeof block.id === 'string');
       if (data.stop_reason === 'tool_use' && toolUses.length > 0 && round < MAX_TOOL_ROUNDS) {
         // Ecoa o conteúdo COMPLETO (inclui blocos de thinking, exigido pela API)
-        convo.push({ role: 'assistant', content: data.content });
-        const results = [];
+        convo.push({ role: 'assistant', content: contentBlocks });
+        const results: DbRow[] = [];
         for (const tu of toolUses) {
-          toolsUsed.push(tu.name);
+          const toolName = textValue(tu.name);
+          toolsUsed.push(toolName);
           let result: string;
           // Ferramenta de PROPOSTA não escreve no CRM: vira um rascunho que
           // volta para o front, onde a pessoa edita os campos e confirma.
-          if (PROPOSAL_TOOLS.has(tu.name)) {
-            const enriched = await describeProposalTarget(supabase, clientId, stageNames, tu.name, tu.input);
+          if (PROPOSAL_TOOLS.has(toolName)) {
+            const enriched = await describeProposalTarget(supabase, clientId, stageNames, toolName, toRecord(tu.input));
             proposals.push(enriched);
             result = JSON.stringify({
               ok: true,
@@ -725,7 +770,7 @@ serve(async (req) => {
             });
           } else {
             try {
-              result = await runTool(supabase, clientId, stageNames, tu.name, tu.input);
+              result = await runTool(supabase, clientId, stageNames, toolName, toRecord(tu.input));
             } catch (e) {
               result = JSON.stringify({ error: e instanceof Error ? e.message : 'erro na consulta' });
             }
@@ -736,9 +781,9 @@ serve(async (req) => {
         continue;
       }
 
-      finalText = (data.content || [])
-        .filter((b: any) => b.type === 'text')
-        .map((b: any) => b.text)
+      finalText = contentBlocks
+        .filter((block) => block.type === 'text' && typeof block.text === 'string')
+        .map((block) => textValue(block.text))
         .join('\n')
         .trim();
       break;
@@ -764,7 +809,7 @@ serve(async (req) => {
       fn: 'copilot-crm-chat',
       model: MODEL,
       system_prompt: systemPrompt,
-      user_prompt: `${String(messages[messages.length - 1]?.content || '').slice(0, 4000)}\n\n[tools: ${toolsUsed.join(', ') || 'nenhuma'}]`,
+      user_prompt: `${String(toRecord(messages[messages.length - 1]).content || '').slice(0, 4000)}\n\n[tools: ${toolsUsed.join(', ') || 'nenhuma'}]`,
       response_text: finalText,
       input_tokens: totalIn,
       output_tokens: totalOut,

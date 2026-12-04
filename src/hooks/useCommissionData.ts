@@ -3,6 +3,15 @@ import { supabase } from '@/integrations/supabase/client';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { parseJsonField } from '@/lib/parseJsonField';
 import { computeDealCommissionOriginal } from '@/lib/dealCommission';
+import type { Database } from '@/integrations/supabase/types';
+
+type CommissionRuleRow = Database['public']['Tables']['commission_rules']['Row'];
+type UserRoleRow = Database['public']['Tables']['user_roles']['Row'];
+type CheckinLogRow = Database['public']['Tables']['daily_checkin_logs']['Row'];
+type CommissionMeetingRow = Database['public']['Tables']['meetings']['Row'];
+type CommissionDealRow = Database['public']['Tables']['pipedrive_deals']['Row'];
+type CommissionClientRow = Database['public']['Tables']['clients']['Row'];
+type ProfileRow = Database['public']['Tables']['profiles']['Row'];
 
 export interface CommissionRule {
   id: string;
@@ -66,7 +75,7 @@ export interface UserCommissionSummary {
   isActive: boolean;
   // True when user has 'manager' or 'sales_rep' role explicitly. Owner-only or
   // developer-only users are not part of the commission program; their data
-  // (if any) still counts toward team totals but they are hidden from the lists.
+  // (if present) still counts toward team totals but they are hidden from the lists.
   isCommissionableRole: boolean;
   leads: { count: number; value: number };
   meetings: { count: number; value: number };
@@ -108,14 +117,14 @@ export const TZ_OFFSET = '-03:00';
 
 export const FALLBACK_EXCHANGE_RATES: Record<string, number> = { BRL: 1, EUR: 6.20, USD: 5.20 };
 
-const toNum = (v: any): number => {
-  const n = typeof v === 'number' ? v : parseFloat(v);
+const toNum = (v: unknown): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
   return Number.isFinite(n) ? n : 0;
 };
 
 // Profile.is_active is stored as TEXT (legacy column). Default = active when null.
 // Inactive only when explicitly 'false' / '0' / 'no'. Mirrors AuthContext normalization.
-export const normalizeIsActive = (raw: any): boolean => {
+export const normalizeIsActive = (raw: unknown): boolean => {
   if (raw === false) return false;
   if (raw === true) return true;
   if (raw == null) return true;
@@ -123,24 +132,33 @@ export const normalizeIsActive = (raw: any): boolean => {
   return !(s === 'false' || s === '0' || s === 'no');
 };
 
-export const normalizeRule = (r: any): CommissionRule => ({
-  ...r,
+export const normalizeRule = (r: CommissionRuleRow): CommissionRule => ({
+  id: r.id,
+  client_id: r.client_id,
+  user_id: r.user_id,
+  rule_type: r.rule_type,
+  scope: r.scope ?? '',
+  activity_type: r.activity_type,
   fixed_amount: toNum(r.fixed_amount),
   percentage: toNum(r.percentage),
   bonus_amount: toNum(r.bonus_amount),
   bonus_threshold: r.bonus_threshold == null ? null : toNum(r.bonus_threshold),
   target_user_ids: parseJsonField<string>(r.target_user_ids),
   excluded_user_ids: parseJsonField<string>(r.excluded_user_ids),
+  product_type: r.product_type,
+  target_role: r.target_role,
+  is_active: r.is_active ?? false,
+  created_at: r.created_at,
 });
 
 export interface RawCommissionData {
   rules: CommissionRule[];
   profiles: CommissionProfile[];
-  userRoles: any[];
-  checkoutLogs: any[];
-  meetings: any[];
-  deals: any[];
-  clients: any[];
+  userRoles: UserRoleRow[];
+  checkoutLogs: CheckinLogRow[];
+  meetings: CommissionMeetingRow[];
+  deals: CommissionDealRow[];
+  clients: CommissionClientRow[];
 }
 
 const EMPTY_RAW: RawCommissionData = {
@@ -156,7 +174,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   const { rules, profiles, userRoles, checkoutLogs, meetings, deals, clients } = raw;
 
   const rolesByUserId: Record<string, string[]> = {};
-  userRoles.forEach((ur: any) => {
+  userRoles.forEach((ur) => {
     if (!rolesByUserId[ur.user_id]) rolesByUserId[ur.user_id] = [];
     rolesByUserId[ur.user_id].push(ur.role);
   });
@@ -183,7 +201,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   };
 
   const clientCurrencyMap: Record<string, string> = {};
-  clients.forEach((c: any) => { clientCurrencyMap[c.id] = c.currency || 'BRL'; });
+  clients.forEach((c) => { clientCurrencyMap[c.id] = c.currency || 'BRL'; });
 
   const emailToUserId: Record<string, string> = {};
   profiles.forEach(p => { emailToUserId[p.email] = p.id; });
@@ -200,7 +218,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
 
-  const resolveDealCurrency = (deal: any): string => {
+  const resolveDealCurrency = (deal: CommissionDealRow): string => {
     const fromDeal = typeof deal.currency === 'string' && deal.currency.length > 0 ? deal.currency : null;
     if (fromDeal) return fromDeal;
     return clientCurrencyMap[deal.client_id] || 'BRL';
@@ -209,7 +227,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   // Build a per-user role set so we can flag who is part of the commission
   // program (manager / sales_rep) vs. owner-only / developer-only users.
   const rolesByUser: Record<string, Set<string>> = {};
-  userRoles.forEach((ur: any) => {
+  userRoles.forEach((ur) => {
     if (!ur.user_id || !ur.role) return;
     if (!rolesByUser[ur.user_id]) rolesByUser[ur.user_id] = new Set();
     rolesByUser[ur.user_id].add(ur.role);
@@ -232,7 +250,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
     };
   });
 
-  checkoutLogs.forEach((log: any) => {
+  checkoutLogs.forEach((log) => {
     const leadsCount = toNum(log.checkout_orders_achieved);
     if (!log.user_id || !commissionsMap[log.user_id] || leadsCount <= 0) return;
 
@@ -258,7 +276,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   // Meetings — commission goes to whoever BOOKED the meeting (scheduled_by_user_id),
   // not the one who performed it. See meetings table rename history
   // (migrations 20260415115720 + 20260415180000): performer_user_id = executor; scheduled_by_user_id = booker.
-  meetings.forEach((meeting: any) => {
+  meetings.forEach((meeting) => {
     const userId = meeting.scheduled_by_user_id;
     if (!userId || !commissionsMap[userId]) return;
 
@@ -289,7 +307,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   // for aggregation. commission_rules with activity_type='deal' are intentionally
   // NOT consulted here — the manual value (or its 1% fallback) is the single
   // source of truth, shared via @/lib/dealCommission to prevent drift.
-  deals.forEach((deal: any) => {
+  deals.forEach((deal) => {
     const userId = deal.assigned_sales_rep_id || emailToUserId[deal.owner_email || ''];
     if (!userId || !commissionsMap[userId]) return;
 
@@ -322,7 +340,7 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   // Base do bônus é o revenue de TODOS os deals 'won' do período convertidos para BRL,
   // inclusive os "órfãos" (sem assigned_sales_rep_id ou owner_email correspondente a
   // um perfil) — esses não entram em commissionsMap mas devem compor a base do pool.
-  const totalRevenueBRL = deals.reduce((sum, deal: any) => {
+  const totalRevenueBRL = deals.reduce((sum, deal) => {
     const amountOriginal = toNum(deal.amount);
     const currency = resolveDealCurrency(deal);
     return sum + convertToBRL(amountOriginal, currency);
@@ -369,6 +387,50 @@ export function computeCommissions(raw: RawCommissionData, exchangeRates: Record
   );
 }
 
+export async function fetchRawCommissionData(monthStart: string, monthEnd: string): Promise<RawCommissionData> {
+  const [
+    { data: rulesData },
+    { data: rawProfiles },
+    { data: userRoles },
+    { data: checkoutLogs },
+    { data: meetings },
+    { data: deals },
+    { data: clients },
+  ] = await Promise.all([
+    supabase.from('commission_rules').select('*').eq('is_active', true),
+    supabase.from('profiles').select('*').eq('is_approved', true),
+    supabase.from('user_roles').select('*'),
+    supabase.from('daily_checkin_logs').select('*').gte('log_date', monthStart).lte('log_date', monthEnd),
+    supabase
+      .from('meetings')
+      .select('*')
+      .gte('scheduled_at', `${monthStart}T00:00:00${TZ_OFFSET}`)
+      .lte('scheduled_at', `${monthEnd}T23:59:59${TZ_OFFSET}`),
+    supabase
+      .from('pipedrive_deals')
+      .select('*')
+      .eq('status', 'won')
+      .gte('won_date', monthStart)
+      .lte('won_date', monthEnd),
+    supabase.from('clients').select('*'),
+  ]);
+
+  return {
+    rules: (rulesData ?? []).map(normalizeRule),
+    profiles: (rawProfiles ?? []).map((profile: ProfileRow) => ({
+      id: profile.id,
+      email: profile.email,
+      full_name: profile.full_name,
+      is_active: normalizeIsActive(profile.is_active),
+    })),
+    userRoles: userRoles ?? [],
+    checkoutLogs: checkoutLogs ?? [],
+    meetings: meetings ?? [],
+    deals: deals ?? [],
+    clients: clients ?? [],
+  };
+}
+
 export function useCommissionData(selectedDate: Date, effectiveUserId?: string | null): UseCommissionDataResult {
   const [isLoading, setIsLoading] = useState(true);
   const [rawData, setRawData] = useState<RawCommissionData>(EMPTY_RAW);
@@ -406,53 +468,7 @@ export function useCommissionData(selectedDate: Date, effectiveUserId?: string |
       const monthStart = format(startOfMonth(selectedDate), 'yyyy-MM-dd');
       const monthEnd = format(endOfMonth(selectedDate), 'yyyy-MM-dd');
 
-      const fetchTable = async (table: string, filters?: Record<string, any>) => {
-        let query = supabase.from(table as any).select('*');
-        if (filters) {
-          Object.entries(filters).forEach(([key, value]) => {
-            if (key === 'gte') {
-              Object.entries(value).forEach(([col, val]) => { query = query.gte(col, val); });
-            } else if (key === 'lte') {
-              Object.entries(value).forEach(([col, val]) => { query = query.lte(col, val); });
-            } else {
-              query = query.eq(key, value);
-            }
-          });
-        }
-        const result = await query;
-        return (result.data || []) as any[];
-      };
-
-      const [rulesData, rawProfiles, userRolesData, checkoutLogsData, meetingsData, dealsData, clientsData] = await Promise.all([
-        fetchTable('commission_rules', { is_active: true }),
-        fetchTable('profiles', { is_approved: true }),
-        fetchTable('user_roles'),
-        // log_date is DATE — no timezone needed
-        fetchTable('daily_checkin_logs', { gte: { log_date: monthStart }, lte: { log_date: monthEnd } }),
-        // scheduled_at is timestamptz — pin the boundary to São Paulo to avoid UTC drift
-        fetchTable('meetings', {
-          gte: { scheduled_at: `${monthStart}T00:00:00${TZ_OFFSET}` },
-          lte: { scheduled_at: `${monthEnd}T23:59:59${TZ_OFFSET}` },
-        }),
-        // won_date is DATE
-        fetchTable('pipedrive_deals', { status: 'won', gte: { won_date: monthStart }, lte: { won_date: monthEnd } }),
-        fetchTable('clients'),
-      ]);
-
-      setRawData({
-        rules: (rulesData as any[]).map(normalizeRule),
-        profiles: rawProfiles.map((p: any) => ({
-          id: p.id,
-          email: p.email,
-          full_name: p.full_name,
-          is_active: normalizeIsActive(p.is_active),
-        })),
-        userRoles: userRolesData,
-        checkoutLogs: checkoutLogsData,
-        meetings: meetingsData,
-        deals: dealsData,
-        clients: clientsData,
-      });
+      setRawData(await fetchRawCommissionData(monthStart, monthEnd));
     } catch (error) {
       console.error('Error fetching commission data:', error);
     } finally {
@@ -478,7 +494,7 @@ export function useCommissionData(selectedDate: Date, effectiveUserId?: string |
 
   const clientNames = useMemo(() => {
     const map: Record<string, string> = {};
-    rawData.clients.forEach((c: any) => { map[c.id] = c.name || 'Sem cliente'; });
+    rawData.clients.forEach((c) => { map[c.id] = c.name || 'Sem cliente'; });
     return map;
   }, [rawData.clients]);
 

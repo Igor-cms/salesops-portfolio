@@ -31,6 +31,7 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Deal, Organization } from '@/types/pipeline';
+import type { Database } from '@/integrations/supabase/types';
 import { useActivityMutations } from '@/hooks/useActivityMutations';
 import { useDealMutations, DealStatus, UpdateDealFieldsData } from '@/hooks/useDealMutations';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -145,8 +146,14 @@ interface Activity {
   done: boolean;
 }
 
+type OrganizationDeal = Pick<Database['public']['Tables']['pipedrive_deals']['Row'],
+  'id' | 'title' | 'amount' | 'status' | 'expected_close_date' | 'currency' | 'stage_id' | 'pipedrive_id' | 'owner_email' | 'won_date' | 'pipedrive_add_time' | 'pipedrive_stage_change_time'>;
+type OrganizationActivity = Pick<Database['public']['Tables']['pipedrive_activities']['Row'],
+  'id' | 'type' | 'subject' | 'due_date' | 'done' | 'owner_email'>;
+type DealWithOrganizationAddress = Deal & { org_address?: string | null };
+
 interface DealDetailSheetProps {
-  deal: Deal | null;
+  deal: DealWithOrganizationAddress | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clientId: string;
@@ -210,8 +217,8 @@ export function DealDetailSheet({
   const [canvasExists, setCanvasExists] = useState<boolean | null>(null);
   const [resolvedPipelineId, setResolvedPipelineId] = useState<string | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
-  const [orgDeals, setOrgDeals] = useState<any[]>([]);
-  const [orgActivities, setOrgActivities] = useState<any[]>([]);
+  const [orgDeals, setOrgDeals] = useState<OrganizationDeal[]>([]);
+  const [orgActivities, setOrgActivities] = useState<OrganizationActivity[]>([]);
   // Inline editing states for the 3 info cards
   const [editingField, setEditingField] = useState<'amount' | 'date' | 'owner' | null>(null);
   const [inlineAmount, setInlineAmount] = useState('');
@@ -343,7 +350,7 @@ export function DealDetailSheet({
           .select('id')
           .eq('client_id', clientId)
           .eq('pipeline_id', effectivePipelineId)
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .maybeSingle();
         
         canvas = canvasData;
@@ -367,7 +374,7 @@ export function DealDetailSheet({
           .from('canvas_cadence_flows')
           .select('id, name')
           .eq('canvas_id', canvas.id)
-          .eq('is_active', true as any);
+          .eq('is_active', true);
 
         if (flows && flows.length > 0) {
           setCadenceFlows(flows);
@@ -1485,10 +1492,10 @@ export function DealDetailSheet({
                             ) : (
                               <>
                                 {/* Fallback: deal-level org data */}
-                                {(deal as any)?.org_address && (
+                                {deal?.org_address && (
                                   <div className="flex items-start gap-2 text-sm text-muted-foreground">
                                     <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
-                                    <span>{(deal as any).org_address}</span>
+                                    <span>{deal.org_address}</span>
                                   </div>
                                 )}
                                 {deal?.person_email && (

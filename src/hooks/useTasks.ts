@@ -1,10 +1,23 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { calculateNextDueDate, RecurrencePattern } from '@/lib/recurrence';
 import { format } from 'date-fns';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+    && error.message
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
 
 export interface Task {
   id: string;
@@ -162,10 +175,10 @@ export function useTasks() {
       setTasks(prev => [...prev, data as Task]);
       toast({ title: 'Task Created' });
       return data;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to create task',
+        description: getErrorMessage(error, 'Failed to create task'),
         variant: 'destructive',
       });
       return null;
@@ -182,10 +195,10 @@ export function useTasks() {
       if (error) throw error;
       setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...updates } : t));
       return true;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to update task',
+        description: getErrorMessage(error, 'Failed to update task'),
         variant: 'destructive',
       });
       return false;
@@ -203,10 +216,10 @@ export function useTasks() {
       setTasks(prev => prev.filter(t => t.id !== taskId));
       toast({ title: 'Task Deleted' });
       return true;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to delete task',
+        description: getErrorMessage(error, 'Failed to delete task'),
         variant: 'destructive',
       });
       return false;
@@ -323,10 +336,10 @@ export function useSubtasks(taskId: string | null) {
       if (error) throw error;
       setSubtasks(prev => [...prev, data as TaskSubtask]);
       return data;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to add subtask',
+        description: getErrorMessage(error, 'Failed to add subtask'),
         variant: 'destructive',
       });
       return null;
@@ -342,10 +355,10 @@ export function useSubtasks(taskId: string | null) {
 
       if (error) throw error;
       setSubtasks(prev => prev.map(s => s.id === subtaskId ? { ...s, completed } : s));
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to update subtask',
+        description: getErrorMessage(error, 'Failed to update subtask'),
         variant: 'destructive',
       });
     }
@@ -360,10 +373,10 @@ export function useSubtasks(taskId: string | null) {
 
       if (error) throw error;
       setSubtasks(prev => prev.filter(s => s.id !== subtaskId));
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to delete subtask',
+        description: getErrorMessage(error, 'Failed to delete subtask'),
         variant: 'destructive',
       });
     }
@@ -425,10 +438,10 @@ export function useTaskComments(taskId: string | null) {
       if (error) throw error;
       setComments(prev => [...prev, data as TaskComment]);
       return data;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to add comment',
+        description: getErrorMessage(error, 'Failed to add comment'),
         variant: 'destructive',
       });
       return null;
@@ -444,10 +457,10 @@ export function useTaskComments(taskId: string | null) {
 
       if (error) throw error;
       setComments(prev => prev.filter(c => c.id !== commentId));
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to delete comment',
+        description: getErrorMessage(error, 'Failed to delete comment'),
         variant: 'destructive',
       });
     }

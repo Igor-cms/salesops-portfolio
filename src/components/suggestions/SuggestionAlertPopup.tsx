@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -28,6 +28,26 @@ interface UnreadNotification {
   type: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseUnreadNotification(value: unknown): UnreadNotification | null {
+  if (!isRecord(value)) return null;
+  const { id, title, message, reference_id, created_at, type } = value;
+  if (
+    typeof id !== "string"
+    || typeof title !== "string"
+    || typeof created_at !== "string"
+    || typeof type !== "string"
+    || (message !== null && typeof message !== "string")
+    || (reference_id !== null && typeof reference_id !== "string")
+  ) {
+    return null;
+  }
+  return { id, title, message, reference_id, created_at, type };
+}
+
 export function SuggestionAlertPopup({ onOpenSuggestions }: { onOpenSuggestions?: () => void }) {
   const { user, roles, isOwner } = useAuth();
   const [open, setOpen] = useState(false);
@@ -39,9 +59,12 @@ export function SuggestionAlertPopup({ onOpenSuggestions }: { onOpenSuggestions?
   const isDeveloper = roles.includes("developer");
   const canReceiveDevAlerts = isOwner || isDeveloper;
 
-  const notificationTypes = canReceiveDevAlerts
-    ? ["suggestion", "suggestion_resolved", "suggestion_in_progress", "suggestion_response"]
-    : ["suggestion_resolved", "suggestion_in_progress", "suggestion_response"];
+  const notificationTypes = useMemo(
+    () => canReceiveDevAlerts
+      ? ["suggestion", "suggestion_resolved", "suggestion_in_progress", "suggestion_response"]
+      : ["suggestion_resolved", "suggestion_in_progress", "suggestion_response"],
+    [canReceiveDevAlerts],
+  );
 
   const fetchUnread = useCallback(async () => {
     if (!user) return;
@@ -55,12 +78,12 @@ export function SuggestionAlertPopup({ onOpenSuggestions }: { onOpenSuggestions?
       .limit(20);
 
     if (data && data.length > 0) {
-      setQueue(data as UnreadNotification[]);
+      setQueue(data);
       setCurrentIndex(0);
       setQuickReply("");
       setOpen(true);
     }
-  }, [user, canReceiveDevAlerts]);
+  }, [user, notificationTypes]);
 
   useEffect(() => {
     if (!user) return;
@@ -83,21 +106,10 @@ export function SuggestionAlertPopup({ onOpenSuggestions }: { onOpenSuggestions?
           filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
-          const newNotif = payload.new as any;
-          if (notificationTypes.includes(newNotif.type)) {
+          const newNotif = parseUnreadNotification(payload.new);
+          if (newNotif && notificationTypes.includes(newNotif.type)) {
             setQueue((prev) => {
-              const updated = [
-                {
-                  id: newNotif.id,
-                  title: newNotif.title,
-                  message: newNotif.message,
-                  reference_id: newNotif.reference_id,
-                  created_at: newNotif.created_at,
-                  type: newNotif.type,
-                },
-                ...prev,
-              ];
-              return updated;
+              return [newNotif, ...prev];
             });
             setCurrentIndex(0);
             setQuickReply("");
@@ -110,7 +122,7 @@ export function SuggestionAlertPopup({ onOpenSuggestions }: { onOpenSuggestions?
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user, canReceiveDevAlerts]);
+  }, [user, notificationTypes]);
 
   const current = queue[currentIndex];
   const isResolved = current?.type === "suggestion_resolved";

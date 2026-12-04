@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useClient, ALL_CLIENTS_ID } from "@/contexts/ClientContext";
@@ -161,13 +160,28 @@ export function CheckinCheckoutManager() {
         .select('*')
         .eq('user_id', user.id)
         .eq('client_id', selectedClient.id)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('sort_order', { ascending: true })
     ]);
 
     // Always set settings (for timing) - use data or defaults
     if (settingsRes.data) {
-      setSettings(settingsRes.data as any);
+      setSettings({
+        checkin_time: settingsRes.data.checkin_time,
+        checkout_time: settingsRes.data.checkout_time,
+        timezone: settingsRes.data.timezone,
+        manager_direction: settingsRes.data.manager_direction ?? undefined,
+        manager_question: settingsRes.data.manager_question ?? undefined,
+        use_auto_calculated_meetings: Boolean(settingsRes.data.use_auto_calculated_meetings),
+        use_auto_calculated_revenue: Boolean(settingsRes.data.use_auto_calculated_revenue),
+        override_daily_meetings: settingsRes.data.override_daily_meetings == null
+          ? undefined
+          : Number(settingsRes.data.override_daily_meetings),
+        override_daily_revenue: settingsRes.data.override_daily_revenue == null
+          ? undefined
+          : Number(settingsRes.data.override_daily_revenue),
+        updated_at: settingsRes.data.updated_at ?? undefined,
+      });
     } else {
       // Default settings - allows checkout even without explicit settings
       setSettings({

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -9,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Moon, Target, TrendingUp, TrendingDown, Minus, CheckCircle2, Activity, AlertTriangle, Clock, ListChecks, Plus, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { parseJsonField } from "@/lib/parseJsonField";
 import { useActivitiesStatus, filterActivitiesByTypes } from "@/hooks/useActivitiesStatus";
@@ -79,13 +79,13 @@ export function DailyCheckoutDialog({
   useEffect(() => {
     if (open && checkinLog) {
       const priorities = checkinLog.priorities || [];
-      const isDevCheckin = priorities.some((p: any) => 'selected' in p);
+      const isDevCheckin = priorities.some((p) => 'selected' in p);
       setIsDeveloper(isDevCheckin);
 
       if (isDevCheckin) {
         // Initialize developer tasks from checkin priorities
         const tasks: DeveloperTask[] = priorities
-          .filter((p: any) => p.selected)
+          .filter((p) => p.selected)
           .map(p => ({
             id: p.id,
             title: p.title,
@@ -215,8 +215,10 @@ export function DailyCheckoutDialog({
             checkout_at: new Date().toISOString(),
             checkout_comments: comments || null,
             checkout_difference_explanation: differenceExplanation || null,
-            checkout_custom_goals_achieved: developerTasks as any,
-          } as any, { onConflict: 'user_id,client_id,log_date' });
+            checkout_custom_goals_achieved: developerTasks,
+          } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+            onConflict: 'user_id,client_id,log_date',
+          });
 
         if (error) throw error;
       } else {
@@ -247,7 +249,9 @@ export function DailyCheckoutDialog({
             activities_done: done.length,
             activities_not_done_rescheduled: 0,
             activities_not_done_left_behind: activitiesNotDoneLeft,
-          } as any, { onConflict: 'user_id,client_id,log_date' });
+          } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+            onConflict: 'user_id,client_id,log_date',
+          });
 
         if (error) throw error;
       }

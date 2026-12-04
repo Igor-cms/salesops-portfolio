@@ -108,7 +108,7 @@ export default function Tasks() {
     });
   };
 
-  const handleBulkApply = async (updates: Record<string, any>) => {
+  const handleBulkApply = async (updates: Partial<Task>) => {
     const ids = Array.from(selectedIds);
     let successCount = 0;
     for (const id of ids) {

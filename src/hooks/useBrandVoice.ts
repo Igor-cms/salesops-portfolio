@@ -33,7 +33,7 @@ export function useBrandVoice(clientId: string | null | undefined) {
     queryKey: ['brand-voice', clientId],
     enabled: !!clientId,
     queryFn: async (): Promise<BrandVoice | null> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_brand_voice')
         .select('client_id, tone, voice_description, dos, donts, example_messages, language, learned_rules, sender_name')
         .eq('client_id', clientId as string)
@@ -46,7 +46,7 @@ export function useBrandVoice(clientId: string | null | undefined) {
   const save = useMutation({
     mutationFn: async (patch: Partial<BrandVoice>) => {
       const { data: auth } = await supabase.auth.getUser();
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('client_brand_voice')
         .upsert(
           {

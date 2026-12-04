@@ -24,6 +24,14 @@ const MIMES_TEXTO = [
 // larga e ainda protege contra alguém jogar um dump gigante na pasta.
 const MAX_CHARS = 400_000;
 
+interface PendingKnowledgeFile {
+  id: string;
+  drive_file_id: string;
+  name: string;
+  modified_at: string | null;
+  content_synced_at: string | null;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
@@ -45,7 +53,7 @@ serve(async (req) => {
     if (error) throw error;
 
     // Rebaixa só o que mudou: sem isso, cada rodada do cron puxaria os 41.
-    const pendentes = (arquivos || []).filter((a: any) =>
+    const pendentes = ((arquivos || []) as PendingKnowledgeFile[]).filter((a) =>
       !a.content_synced_at ||
       (a.modified_at && new Date(a.modified_at) > new Date(a.content_synced_at)));
 

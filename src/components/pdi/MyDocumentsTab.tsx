@@ -20,8 +20,51 @@ import { ptBR } from 'date-fns/locale';
 import { comprovanteMonths, isMonthlyDocLate, isNfLate, nfMonthsSince } from '@/lib/nfMonths';
 import { NF_ACCEPT, uploadNotaFiscal } from '@/lib/notaFiscalUpload';
 
-// contract_drafts ainda não está no types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+interface ContractDraft {
+  contract_type: string | null;
+  data_inicio: string | null;
+  pj_data_abertura: unknown;
+}
+
+interface FinancialDocument {
+  id: string;
+  name: string;
+  type: string;
+  reference_month: string | null;
+  file_path: string | null;
+  external_url: string | null;
+  created_at: string;
+}
+
+interface ContractDraftFilters {
+  eq(column: 'profile_id', value: string): ContractDraftFilters;
+  maybeSingle(): PromiseLike<{
+    data: ContractDraft | null;
+    error: { message: string } | null;
+  }>;
+}
+
+interface FinancialDocumentFilters {
+  eq(column: 'user_id', value: string): FinancialDocumentFilters;
+  order(
+    column: 'reference_month',
+    options: { ascending: false },
+  ): PromiseLike<{
+    data: FinancialDocument[] | null;
+    error: { message: string } | null;
+  }>;
+}
+
+interface DocumentsQueryClient {
+  from(table: 'contract_drafts'): {
+    select(columns: 'contract_type, data_inicio, pj_data_abertura'): ContractDraftFilters;
+  };
+  from(table: 'financial_documents'): {
+    select(columns: 'id, name, type, reference_month, file_path, external_url, created_at'): FinancialDocumentFilters;
+  };
+}
+
+const documentsDb = supabase as unknown as DocumentsQueryClient;
 
 
 interface Props {
@@ -63,7 +106,7 @@ function DocRow({
   action,
 }: {
   label: string;
-  doc: Record<string, any> | null;
+  doc: FinancialDocument | null;
   /** Fora do prazo. O prazo depende do documento: nota fiscal atrasa no dia 11
    *  do mês seguinte, comprovante no dia 10 da própria competência. Sem isto, o
    *  mês corrente aparecia em vermelho no dia 1º, como se já estivesse
@@ -116,22 +159,22 @@ export function MyDocumentsTab({ userId }: Props) {
     enabled: !!userId,
     queryFn: async () => {
       const [draftRes, profileRes, docsRes] = await Promise.all([
-        db
+        documentsDb
           .from('contract_drafts')
           .select('contract_type, data_inicio, pj_data_abertura')
           .eq('profile_id', userId)
           .maybeSingle(),
         supabase.from('profiles').select('created_at').eq('id', userId).maybeSingle(),
-        supabase
+        documentsDb
           .from('financial_documents')
           .select('id, name, type, reference_month, file_path, external_url, created_at')
           .eq('user_id', userId)
           .order('reference_month', { ascending: false }),
       ]);
       return {
-        draft: (draftRes.data ?? null) as Record<string, any> | null,
-        profile: (profileRes.data ?? null) as Record<string, any> | null,
-        docs: (docsRes.data ?? []) as Record<string, any>[],
+        draft: draftRes.data ?? null,
+        profile: profileRes.data ?? null,
+        docs: docsRes.data ?? [],
       };
     },
   });
@@ -159,9 +202,10 @@ export function MyDocumentsTab({ userId }: Props) {
   // Quem abriu o CNPJ depois de entrar não deve nota dos meses em que não
   // tinha como emitir. Só a NF usa essa data — o comprovante continua contando
   // desde a entrada.
-  const pjAberturaIso: string | null = data?.draft?.pj_data_abertura
-    ? String(data.draft.pj_data_abertura).slice(0, 10)
-    : null;
+  const pjAberturaIso: string | null =
+    typeof data?.draft?.pj_data_abertura === 'string'
+      ? data.draft.pj_data_abertura.slice(0, 10)
+      : null;
   const months = nfMonthsSince(entradaIso, new Date(), pjAberturaIso);
   // Atrasado = passou do dia 10 do mês SEGUINTE à competência. Só isso conta
   // como pendência: o mês corrente pode ser enviado durante o próprio mês e

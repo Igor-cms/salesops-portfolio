@@ -22,6 +22,26 @@ interface SuggestionDialogProps {
   onSubmitted?: () => void;
 }
 
+type SuggestionActionStage = "upload" | "insert";
+
+class SuggestionActionError extends Error {
+  constructor(message: string, readonly stage: SuggestionActionStage) {
+    super(message);
+    this.name = "SuggestionActionError";
+  }
+}
+
+function getErrorStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null || !("context" in error)) return undefined;
+  const context = error.context;
+  if (typeof context !== "object" || context === null || !("status" in context)) return undefined;
+  return typeof context.status === "number" ? context.status : undefined;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "";
+}
+
 const pageNames: Record<string, string> = {
   "/": "Dashboard",
   "/planning": "Planning",
@@ -93,9 +113,7 @@ export function SuggestionDialog({ open, onOpenChange, onSubmitted }: Suggestion
 
     if (uploadError) {
       console.error("Upload error:", uploadError);
-      const err: any = new Error(uploadError.message || "Falha no upload");
-      err.__stage = "upload";
-      throw err;
+      throw new SuggestionActionError(uploadError.message || "Falha no upload", "upload");
     }
 
     const { data: urlData } = supabase.storage
@@ -110,21 +128,25 @@ export function SuggestionDialog({ open, onOpenChange, onSubmitted }: Suggestion
 
     setIsGenerating(true);
     try {
-      const { data, error } = await supabase.functions.invoke("generate-suggestion-prompt", {
+      const { data, error } = await supabase.functions.invoke<unknown>("generate-suggestion-prompt", {
         body: { content: content.trim(), page_route: location.pathname },
       });
 
       if (error) throw error;
 
-      setGeneratedPrompt(data?.prompt || "");
+      const prompt = typeof data === "object" && data !== null && "prompt" in data
+        && typeof data.prompt === "string"
+        ? data.prompt
+        : "";
+      setGeneratedPrompt(prompt);
       setAiFailed(false);
       setStep(2);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error generating prompt:", error);
       setAiFailed(true);
 
       // supabase.functions.invoke attaches the Response in error.context for non-2xx
-      const status: number | undefined = error?.context?.status;
+      const status = getErrorStatus(error);
       let message = "Serviço de IA indisponível. Você pode enviar sem prompt gerado.";
       if (status === 429) {
         message = "Limite de uso da IA atingido. Tente novamente em instantes ou envie sem prompt.";
@@ -157,22 +179,21 @@ export function SuggestionDialog({ open, onOpenChange, onSubmitted }: Suggestion
           screenshot_url: screenshotUrl,
           ai_generated_prompt: generatedPrompt.trim() || null,
           user_observation: userObservation.trim() || null,
-        } as any);
+        });
 
       if (error) {
-        const err: any = new Error(error.message);
-        err.__stage = "insert";
-        throw err;
+        throw new SuggestionActionError(error.message, "insert");
       }
 
       toast.success("Sugestão enviada com sucesso!");
       resetForm();
       onOpenChange(false);
       onSubmitted?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error submitting suggestion:", error);
-      const stage = error?.__stage;
-      const detail = error?.message ? `: ${error.message}` : "";
+      const stage = error instanceof SuggestionActionError ? error.stage : undefined;
+      const message = getErrorMessage(error);
+      const detail = message ? `: ${message}` : "";
       if (stage === "upload") {
         toast.error(`Erro ao enviar screenshot${detail}`);
       } else if (stage === "insert") {

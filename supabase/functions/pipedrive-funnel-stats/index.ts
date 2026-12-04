@@ -13,6 +13,13 @@ interface StageStats {
   total_conversion_rate: number | null;
 }
 
+interface FunnelDealRow {
+  stage_id: string | null;
+  status: string;
+  pipeline_id: string | null;
+  pipedrive_add_time: string | null;
+}
+
 function getDateRange(filter: string, month?: number, year?: number): { startDate: string; endDate: string } {
   // If month+year provided, use that specific month
   if (month && year) {
@@ -96,7 +103,7 @@ Deno.serve(async (req) => {
 
     // Fetch ALL deals (open, won, lost) filtered by creation date (pipedrive_add_time)
     const pageSize = 1000;
-    const allDeals: any[] = [];
+    const allDeals: FunnelDealRow[] = [];
     let dealOffset = 0;
     while (true) {
       const { data } = await supabase
@@ -109,9 +116,10 @@ Deno.serve(async (req) => {
         .lte("pipedrive_add_time", endDate + "T23:59:59")
         .range(dealOffset, dealOffset + pageSize - 1);
 
-      if (!data || data.length === 0) break;
-      allDeals.push(...data);
-      if (data.length < pageSize) break;
+      const page = (data ?? []) as FunnelDealRow[];
+      if (page.length === 0) break;
+      allDeals.push(...page);
+      if (page.length < pageSize) break;
       dealOffset += pageSize;
     }
 

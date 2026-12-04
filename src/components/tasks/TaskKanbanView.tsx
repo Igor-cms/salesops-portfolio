@@ -38,7 +38,7 @@ interface TaskKanbanViewProps {
   onDelete: (task: Task) => void;
   onClick: (task: Task) => void;
   onOpenCreateDialog?: () => void;
-  onQuickAdd: (title: string, status?: string) => Promise<any>;
+  onQuickAdd: (title: string, status?: string) => Promise<unknown>;
   onStatusChange: (taskId: string, newStatus: string) => Promise<boolean>;
   onStatusUpdate?: () => void;
   selectedIds?: Set<string>;
@@ -270,10 +270,16 @@ export function TaskKanbanView({
       
       toast({ title: 'Status atualizado!' });
       onStatusUpdate?.();
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+            ? error.message
+            : 'Falha ao atualizar status';
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao atualizar status',
+        description: message,
         variant: 'destructive',
       });
     }

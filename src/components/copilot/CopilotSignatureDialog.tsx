@@ -14,6 +14,26 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog';
 
+interface SignatureFilters {
+  eq(column: 'client_id' | 'user_id', value: string): SignatureFilters;
+  maybeSingle(): PromiseLike<{
+    data: { signature: string | null } | null;
+    error: { message: string } | null;
+  }>;
+}
+
+interface SignatureTable {
+  select(columns: 'signature'): SignatureFilters;
+  upsert(
+    values: { user_id: string; client_id: string; signature: string; updated_at: string },
+    options: { onConflict: string },
+  ): PromiseLike<{ error: { message: string } | null }>;
+}
+
+const signatureStore = supabase as unknown as {
+  from(table: 'copilot_email_signatures'): SignatureTable;
+};
+
 export function CopilotSignatureDialog({
   clientId,
   clientName,
@@ -32,11 +52,12 @@ export function CopilotSignatureDialog({
     queryKey,
     enabled: !!clientId && !!user?.id,
     queryFn: async (): Promise<string> => {
-      const { data } = await (supabase as any)
+      if (!clientId || !user?.id) return '';
+      const { data } = await signatureStore
         .from('copilot_email_signatures')
         .select('signature')
         .eq('client_id', clientId)
-        .eq('user_id', user!.id)
+        .eq('user_id', user.id)
         .maybeSingle();
       return data?.signature ?? '';
     },
@@ -45,10 +66,11 @@ export function CopilotSignatureDialog({
   useEffect(() => setValue(signature), [signature, open]);
 
   const save = async () => {
+    if (!clientId || !user?.id) return;
     setSaving(true);
     try {
-      const { error } = await (supabase as any).from('copilot_email_signatures').upsert(
-        { user_id: user!.id, client_id: clientId, signature: value, updated_at: new Date().toISOString() },
+      const { error } = await signatureStore.from('copilot_email_signatures').upsert(
+        { user_id: user.id, client_id: clientId, signature: value, updated_at: new Date().toISOString() },
         { onConflict: 'user_id,client_id' },
       );
       if (error) throw error;

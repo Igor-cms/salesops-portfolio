@@ -99,8 +99,18 @@ export default function CopilotPrompts() {
       if (error) {
         let message = error.message;
         try {
-          const body = await (error as any).context?.json?.();
-          if (body?.error) message = body.error;
+          const context = 'context' in error ? error.context : null;
+          if (context instanceof Response) {
+            const body: unknown = await context.json();
+            if (
+              typeof body === 'object'
+              && body !== null
+              && 'error' in body
+              && typeof body.error === 'string'
+            ) {
+              message = body.error;
+            }
+          }
         } catch { /* mantém padrão */ }
         throw new Error(message);
       }

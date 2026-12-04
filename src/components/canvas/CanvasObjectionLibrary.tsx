@@ -202,7 +202,7 @@ export function CanvasObjectionLibrary({ clientId }: CanvasObjectionLibraryProps
         .from('sales_model_canvas')
         .select('id')
         .eq('client_id', clientId)
-        .eq('is_active', true as any);
+        .eq('is_active', true);
 
       const canvasIds = (canvasData || []).map(c => c.id);
       let stageData: StageConfig[] = [];

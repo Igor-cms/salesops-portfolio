@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { scopeDealsToPipeline } from '@/lib/pipedriveScope';
 import { format } from 'date-fns';
+import type { Database } from '@/integrations/supabase/types';
 
 // Fila priorizada do Copiloto: atividades abertas do usuário + deals abertos
 // SEM próxima atividade agendada ("é onde mais se perde deal").
@@ -65,6 +66,35 @@ interface QueueData {
   stages: QueueStage[];
 }
 
+type QueueDealRow = Pick<
+  Database['public']['Tables']['pipedrive_deals']['Row'],
+  | 'id'
+  | 'pipedrive_id'
+  | 'title'
+  | 'stage_id'
+  | 'person_pipedrive_id'
+  | 'org_pipedrive_id'
+  | 'next_activity_date'
+  | 'pipedrive_update_time'
+  | 'amount'
+  | 'currency'
+  | 'expected_close_date'
+  | 'owner_name'
+>;
+type QueueActivityRow = Pick<
+  Database['public']['Tables']['pipedrive_activities']['Row'],
+  | 'id'
+  | 'pipedrive_id'
+  | 'type'
+  | 'subject'
+  | 'due_date'
+  | 'due_time'
+  | 'note'
+  | 'deal_pipedrive_id'
+  | 'person_pipedrive_id'
+  | 'active_flag'
+>;
+
 const BUCKET_ORDER: Record<CopilotBucket, number> = {
   overdue: 0,
   today: 1,
@@ -88,7 +118,7 @@ async function resolvePipedriveUserId(
   userEmail: string,
 ): Promise<string | null> {
   if (userId) {
-    const { data: link } = await (supabase as any)
+    const { data: link } = await supabase
       .from('pipedrive_user_links')
       .select('pipedrive_user_id')
       .eq('client_id', clientId)
@@ -96,7 +126,7 @@ async function resolvePipedriveUserId(
       .maybeSingle();
     if (link?.pipedrive_user_id) return link.pipedrive_user_id;
   }
-  const { data: pdUser } = await (supabase as any)
+  const { data: pdUser } = await supabase
     .from('pipedrive_users')
     .select('pipedrive_id')
     .eq('client_id', clientId)
@@ -140,38 +170,38 @@ export function useCopilotQueue(
       const today = format(new Date(), 'yyyy-MM-dd');
 
       const pipedriveUserId = ownerOverride || (await resolvePipedriveUserId(clientId!, userId, userEmail!));
-      const byOwner = (query: any) =>
-        pipedriveUserId ? query.eq('owner_id', pipedriveUserId) : query.eq('owner_email', userEmail);
+      const byOwner = <T extends { eq: (column: 'owner_id' | 'owner_email', value: string) => T }>(query: T): T =>
+        pipedriveUserId
+          ? query.eq('owner_id', pipedriveUserId)
+          : query.eq('owner_email', userEmail!);
 
       // Itens descartados por este usuário nesta conta (card fechado à mão) —
       // escondidos da fila mesmo com a atividade ainda aberta no Pipedrive.
-      const dismissedRes = await (supabase as any)
+      const dismissedRes = await supabase
         .from('copilot_dismissed_items')
         .select('item_kind, pipedrive_id')
         .eq('client_id', clientId)
         .eq('user_id', userId ?? '00000000-0000-0000-0000-000000000000');
       const dismissed = new Set<string>(
-        (dismissedRes.data || []).map((r: any) => `${r.item_kind}:${r.pipedrive_id}`),
+        (dismissedRes.data || []).map((r) => `${r.item_kind}:${r.pipedrive_id}`),
       );
 
       // Etapas e funis primeiro: são poucas linhas e definem o recorte das
       // consultas seguintes quando há filtro.
       const [stagesRes, pipelinesRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('pipedrive_stages')
           .select('pipedrive_id, name, pipeline_id, stage_order')
           .eq('client_id', clientId)
           .order('stage_order', { ascending: true }),
-        (supabase as any)
+        supabase
           .from('pipedrive_pipelines')
           .select('pipedrive_id, name')
           .eq('client_id', clientId)
           .eq('active_flag', true),
       ]);
 
-      const allStages = (stagesRes.data || []) as Array<{
-        pipedrive_id: string; name: string; pipeline_id: string | null;
-      }>;
+      const allStages = stagesRes.data || [];
 
       // Etapas-alvo do filtro: as escolhidas ou, se só houver funil, todas as
       // etapas dele. Vazio = sem filtro (fila padrão).
@@ -189,18 +219,21 @@ export function useCopilotQueue(
         'id, pipedrive_id, title, stage_id, person_pipedrive_id, org_pipedrive_id, next_activity_date, pipedrive_update_time, amount, currency, expected_close_date, owner_name';
 
       // .in() com muitos ids estoura a URL — vai em blocos.
-      const inChunks = async <T,>(ids: string[], run: (chunk: string[]) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> => {
+      const inChunks = async <T,>(
+        ids: string[],
+        run: (chunk: string[]) => PromiseLike<{ data: T[] | null; error: unknown }>,
+      ): Promise<T[]> => {
         const out: T[] = [];
         for (let i = 0; i < ids.length; i += 150) {
           const { data, error } = await run(ids.slice(i, i + 150));
           if (error) throw error;
-          out.push(...((data || []) as T[]));
+          out.push(...(data || []));
         }
         return out;
       };
 
-      let activitiesRes: { data: any[] | null; error: any };
-      let dealsRes: { data: any[] | null; error: any };
+      let activitiesRes: { data: QueueActivityRow[] | null; error: unknown };
+      let dealsRes: { data: QueueDealRow[] | null; error: unknown };
 
       if (isFiltered) {
         // COM filtro: o recorte acontece DENTRO do filtro. Primeiro os deals das
@@ -211,8 +244,8 @@ export function useCopilotQueue(
         if (porLista) {
           // Sem byOwner: a lista do gestor vale mesmo que o deal esteja com
           // outro dono. Sem isso, metade da lista sumiria sem explicação.
-          const linhas = await inChunks<any>(filterDealIds, chunk =>
-            (supabase as any)
+          const linhas = await inChunks<QueueDealRow>(filterDealIds, chunk =>
+            supabase
               .from('pipedrive_deals')
               .select(DEAL_COLS)
               .eq('client_id', clientId)
@@ -223,7 +256,7 @@ export function useCopilotQueue(
         } else {
           dealsRes = await scopeDealsToPipeline(
             byOwner(
-              (supabase as any)
+              supabase
                 .from('pipedrive_deals')
                 .select(DEAL_COLS)
                 .eq('client_id', clientId)
@@ -237,11 +270,11 @@ export function useCopilotQueue(
         }
         if (dealsRes.error) throw dealsRes.error;
 
-        const dealIds = (dealsRes.data || []).map((d: any) => d.pipedrive_id).filter(Boolean);
+        const dealIds = (dealsRes.data || []).map((d) => d.pipedrive_id).filter(Boolean);
         const acts = dealIds.length
-          ? await inChunks<any>(dealIds, chunk =>
+          ? await inChunks<QueueActivityRow>(dealIds, chunk =>
               byOwner(
-                (supabase as any)
+                supabase
                   .from('pipedrive_activities')
                   .select('id, pipedrive_id, type, subject, due_date, due_time, note, deal_pipedrive_id, person_pipedrive_id, active_flag')
                   .eq('client_id', clientId)
@@ -257,7 +290,7 @@ export function useCopilotQueue(
         // parados há mais tempo.
         [activitiesRes, dealsRes] = await Promise.all([
           byOwner(
-            (supabase as any)
+            supabase
               .from('pipedrive_activities')
               .select('id, pipedrive_id, type, subject, due_date, due_time, note, deal_pipedrive_id, person_pipedrive_id, active_flag')
               .eq('client_id', clientId)
@@ -267,7 +300,7 @@ export function useCopilotQueue(
             .limit(200),
           scopeDealsToPipeline(
             byOwner(
-              (supabase as any)
+              supabase
                 .from('pipedrive_deals')
                 .select(DEAL_COLS)
                 .eq('client_id', clientId)
@@ -284,10 +317,10 @@ export function useCopilotQueue(
       if (dealsRes.error) throw dealsRes.error;
 
       const stageById = new Map<string, { name: string; pipeline_id: string | null }>(
-        (stagesRes.data || []).map((s: any) => [s.pipedrive_id, { name: s.name, pipeline_id: s.pipeline_id }]),
+        (stagesRes.data || []).map((s) => [s.pipedrive_id, { name: s.name, pipeline_id: s.pipeline_id }]),
       );
       const pipelineNameById = new Map<string, string>(
-        (pipelinesRes.data || []).map((p: any) => [p.pipedrive_id, p.name]),
+        (pipelinesRes.data || []).map((p) => [p.pipedrive_id, p.name]),
       );
 
       const activities: CopilotActivity[] = (activitiesRes.data || []).filter(
@@ -307,7 +340,7 @@ export function useCopilotQueue(
         ),
       ];
       if (missingDealIds.length > 0) {
-        const { data: extraDeals, error } = await (supabase as any)
+        const { data: extraDeals, error } = await supabase
           .from('pipedrive_deals')
           .select('id, pipedrive_id, title, stage_id, person_pipedrive_id, org_pipedrive_id, next_activity_date, pipedrive_update_time, amount, currency, expected_close_date, owner_name')
           .eq('client_id', clientId)
@@ -346,22 +379,22 @@ export function useCopilotQueue(
       const orgNameById = new Map<string, string>();
       await Promise.all([
         personIds.length > 0
-          ? (supabase as any)
+          ? supabase
               .from('pipedrive_persons')
               .select('pipedrive_id, name')
               .eq('client_id', clientId)
               .in('pipedrive_id', personIds)
-              .then(({ data }: any) => {
+              .then(({ data }) => {
                 for (const p of data || []) personNameById.set(p.pipedrive_id, p.name);
               })
           : Promise.resolve(),
         orgIds.length > 0
-          ? (supabase as any)
+          ? supabase
               .from('pipedrive_organizations')
               .select('pipedrive_id, name')
               .eq('client_id', clientId)
               .in('pipedrive_id', orgIds)
-              .then(({ data }: any) => {
+              .then(({ data }) => {
                 for (const o of data || []) orgNameById.set(o.pipedrive_id, o.name);
               })
           : Promise.resolve(),
@@ -441,8 +474,8 @@ export function useCopilotQueue(
 
       return {
         items,
-        pipelines: (pipelinesRes.data || []).map((p: any) => ({ id: p.pipedrive_id, name: p.name })),
-        stages: (stagesRes.data || []).map((s: any) => ({
+        pipelines: (pipelinesRes.data || []).map((p) => ({ id: p.pipedrive_id, name: p.name })),
+        stages: (stagesRes.data || []).map((s) => ({
           id: s.pipedrive_id,
           name: s.name,
           pipelineId: s.pipeline_id ?? null,
@@ -470,7 +503,7 @@ export async function dismissCopilotItem(
   itemKind: 'activity' | 'deal',
   pipedriveId: string,
 ) {
-  const { error } = await (supabase as any)
+  const { error } = await supabase
     .from('copilot_dismissed_items')
     .upsert(
       { client_id: clientId, user_id: userId, item_kind: itemKind, pipedrive_id: pipedriveId },

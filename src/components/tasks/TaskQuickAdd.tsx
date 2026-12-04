@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 
 interface TaskQuickAddProps {
-  onAdd: (title: string) => Promise<any>;
+  onAdd: (title: string) => Promise<unknown>;
   onOpenDialog?: () => void;
   placeholder?: string;
 }

@@ -61,6 +61,20 @@ interface ClientWithPipedrive {
   excluded_owner_emails: string[] | null;
 }
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+    && error.message
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export default function Clients() {
   const { isManager } = useAuth();
   const { clients, refreshClients, setSelectedClient } = useClient();
@@ -174,10 +188,10 @@ export default function Clients() {
       if (data) {
         setSelectedClient(data);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to create client',
+        description: getErrorMessage(error, 'Failed to create client'),
         variant: 'destructive',
       });
     } finally {
@@ -185,7 +199,7 @@ export default function Clients() {
     }
   };
 
-  const openSettings = async (client: any) => {
+  const openSettings = async (client: Pick<ClientWithPipedrive, 'id'>) => {
     // Fetch full client data including Pipedrive settings
     const { data } = await supabase
       .from('clients')
@@ -194,10 +208,10 @@ export default function Clients() {
       .single();
 
     if (data) {
-      setSelectedClientForSettings(data as ClientWithPipedrive);
+      setSelectedClientForSettings(data);
       setIsActive(data.is_active ?? true);
-      setGeneralCountry((data as any).country || '');
-      setGeneralCurrency((data as any).currency || 'BRL');
+      setGeneralCountry(data.country || '');
+      setGeneralCurrency(data.currency || 'BRL');
       setPipedriveApiKey(data.pipedrive_api_key || '');
       setPipedrivePipelineId(data.pipedrive_pipeline_id || '');
       setPipedriveWonStageIds(data.pipedrive_won_stage_ids?.join(', ') || '');
@@ -217,7 +231,7 @@ export default function Clients() {
           is_active: isActive,
           country: generalCountry || null,
           currency: generalCurrency || null,
-        } as any)
+        })
         .eq('id', selectedClientForSettings.id);
 
       if (error) throw error;
@@ -231,10 +245,10 @@ export default function Clients() {
 
       setIsSettingsOpen(false);
       await refreshClients();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Não foi possível salvar as configurações.',
+        description: getErrorMessage(error, 'Não foi possível salvar as configurações.'),
         variant: 'destructive',
       });
     } finally {
@@ -276,10 +290,10 @@ export default function Clients() {
 
       setIsSettingsOpen(false);
       refreshClients();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to save settings',
+        description: getErrorMessage(error, 'Failed to save settings'),
         variant: 'destructive',
       });
     } finally {
@@ -290,28 +304,32 @@ export default function Clients() {
   const handleSyncPipedrive = async (clientId?: string) => {
     setIsSyncing(true);
     try {
-      const { data, error } = await supabase.functions.invoke('pipedrive-sync', {
+      const { data, error } = await supabase.functions.invoke<{
+        success: boolean;
+        error?: string;
+        results?: { deals?: number; activities?: number }[];
+      }>('pipedrive-sync', {
         body: clientId ? { client_id: clientId } : {},
       });
 
       if (error) throw error;
 
-      if (data.success) {
+      if (data?.success) {
         const results = data.results || [];
-        const totalDeals = results.reduce((sum: number, r: any) => sum + (r.deals || 0), 0);
-        const totalActivities = results.reduce((sum: number, r: any) => sum + (r.activities || 0), 0);
+        const totalDeals = results.reduce((sum, result) => sum + (result.deals || 0), 0);
+        const totalActivities = results.reduce((sum, result) => sum + (result.activities || 0), 0);
 
         toast({
           title: 'Sync Complete',
           description: `Synced ${totalDeals} deals and ${totalActivities} activities.`,
         });
       } else {
-        throw new Error(data.error || 'Sync failed');
+        throw new Error(data?.error || 'Sync failed');
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Sync Failed',
-        description: error.message || 'Failed to sync with Pipedrive',
+        description: getErrorMessage(error, 'Failed to sync with Pipedrive'),
         variant: 'destructive',
       });
     } finally {
@@ -336,10 +354,10 @@ export default function Clients() {
       if (data?.auth_url) {
         window.location.href = data.auth_url;
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to initiate calendar connection',
+        description: getErrorMessage(error, 'Failed to initiate calendar connection'),
         variant: 'destructive',
       });
       setIsConnectingCalendar(false);
@@ -374,10 +392,10 @@ export default function Clients() {
         description: 'Google Calendar has been disconnected.',
       });
       refreshClients();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to disconnect calendar',
+        description: getErrorMessage(error, 'Failed to disconnect calendar'),
         variant: 'destructive',
       });
     } finally {

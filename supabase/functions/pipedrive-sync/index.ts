@@ -12,7 +12,10 @@ import {
   mapUserToRow,
   syncPipedriveFields,
   upsertLabelDictionary,
+  isRecord,
   type PipedriveDealPayload,
+  type PipedriveEntityPayload,
+  type PipedriveSupabaseClient,
 } from '../_shared/pipedrive.ts';
 
 // Supabase Edge Runtime global: runs a promise to completion AFTER the HTTP
@@ -29,8 +32,18 @@ const corsHeaders = {
 
 // Payloads das entidades de apoio variam por conta (campos customizados etc.);
 // os mappers em _shared/pipedrive.ts fazem a normalizacao defensiva.
-// deno-lint-ignore no-explicit-any
-type PipedriveRecord = Record<string, any>;
+type PipedriveRecord = PipedriveEntityPayload;
+
+interface PipedriveApiResponse {
+  success?: boolean;
+  data?: unknown;
+  error?: string;
+  additional_data?: {
+    pagination?: {
+      more_items_in_collection?: boolean;
+    };
+  };
+}
 
 interface PipedriveStage {
   id: number;
@@ -78,7 +91,7 @@ const lastBudget: { remaining: number | null; limit: number | null } = {
   limit: null,
 };
 
-async function pipedriveGet(url: string, label: string): Promise<any> {
+async function pipedriveGet(url: string, label: string): Promise<PipedriveApiResponse> {
   const BASE_MS = 2000;
   const MAX_BACKOFF_MS = 60000;
   let attempt = 0;
@@ -130,7 +143,11 @@ async function pipedriveGet(url: string, label: string): Promise<any> {
       throw new Error(`Pipedrive API error on ${label}: ${response.status} ${response.statusText}`);
     }
 
-    const data = await response.json();
+    const parsed: unknown = await response.json();
+    if (!isRecord(parsed)) {
+      throw new Error(`Pipedrive returned an invalid response on ${label}`);
+    }
+    const data = parsed as PipedriveApiResponse;
     // A body-level success=false on HTTP 200 is an application error (bad params,
     // revoked token surfaced as 200, etc.). Treat as permanent so we don't loop
     // forever — fail loudly instead of leaving a partial mirror.
@@ -155,7 +172,7 @@ async function fetchAllPages<T>(baseUrl: string, label: string): Promise<T[]> {
     const url = `${baseUrl}${sep}start=${start}&limit=${PAGE_LIMIT}`;
     const data = await pipedriveGet(url, `${label}@${start}`);
     if (Array.isArray(data.data)) {
-      all.push(...data.data);
+      all.push(...(data.data as T[]));
     }
     if (!data.additional_data?.pagination?.more_items_in_collection) break;
     start += PAGE_LIMIT;
@@ -170,7 +187,7 @@ async function fetchAllPages<T>(baseUrl: string, label: string): Promise<T[]> {
 async function fetchPipedrivePipelines(apiKey: string): Promise<PipedrivePipeline[]> {
   console.log('Fetching pipelines from Pipedrive');
   const data = await pipedriveGet(`https://api.pipedrive.com/v1/pipelines?api_token=${apiKey}`, 'pipelines');
-  const pipelines = data.data || [];
+  const pipelines = Array.isArray(data.data) ? data.data as PipedrivePipeline[] : [];
   console.log(`Fetched ${pipelines.length} pipelines from Pipedrive`);
   return pipelines;
 }
@@ -182,7 +199,7 @@ async function fetchPipedriveStages(apiKey: string): Promise<PipedriveStage[]> {
   const url = `https://api.pipedrive.com/v1/stages?api_token=${apiKey}`;
   console.log('Fetching stages from Pipedrive');
   const data = await pipedriveGet(url, 'stages');
-  const stages = data.data || [];
+  const stages = Array.isArray(data.data) ? data.data as PipedriveStage[] : [];
   console.log(`Fetched ${stages.length} stages from Pipedrive`);
   return stages;
 }
@@ -213,29 +230,29 @@ async function fetchPipedriveDeals(
 // failure in the results) instead of leaving a partial, corrupt mirror behind,
 // and guarantees the destructive reconciliation step never runs on bad data.
 async function batchUpsert(
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   table: string,
-  records: any[],
+  records: Record<string, unknown>[],
   conflictColumns: string,
 ): Promise<number> {
   let upserted = 0;
   for (let i = 0; i < records.length; i += BATCH_SIZE) {
     const batch = records.slice(i, i + BATCH_SIZE);
-    let lastError: any = null;
+    let lastErrorMessage: string | null = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { error } = await supabase
         .from(table)
         .upsert(batch, { onConflict: conflictColumns, ignoreDuplicates: false });
       if (!error) {
-        lastError = null;
+        lastErrorMessage = null;
         break;
       }
-      lastError = error;
+      lastErrorMessage = error.message;
       console.error(`Upsert to ${table} batch@${i} attempt ${attempt} failed:`, error.message);
       await new Promise((r) => setTimeout(r, 400 * attempt));
     }
-    if (lastError) {
-      throw new Error(`Failed to upsert ${batch.length} rows into ${table}: ${lastError.message}`);
+    if (lastErrorMessage) {
+      throw new Error(`Failed to upsert ${batch.length} rows into ${table}: ${lastErrorMessage}`);
     }
     upserted += batch.length;
   }
@@ -243,7 +260,7 @@ async function batchUpsert(
 }
 
 async function syncClientData(
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   apiKey: string,
   wonStageIds: string[] | null
@@ -743,9 +760,14 @@ Deno.serve(async (req) => {
             body: JSON.stringify({ clientId: client.id }),
           });
           return { client_id: client.id, client_name: client.name, started: resp.ok };
-        } catch (error: any) {
+        } catch (error: unknown) {
           console.error(`Failed to dispatch sync for client ${client.id}:`, error);
-          return { client_id: client.id, client_name: client.name, started: false, error: error.message };
+          return {
+            client_id: client.id,
+            client_name: client.name,
+            started: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
         }
       }),
     );
@@ -760,10 +782,10 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Pipedrive sync error:', error);
     return new Response(
-      JSON.stringify({ success: false, error: error.message }),
+      JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

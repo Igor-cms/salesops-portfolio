@@ -12,6 +12,7 @@ import { format, subMonths, addMonths, startOfMonth, endOfMonth } from 'date-fns
 import { ptBR } from 'date-fns/locale';
 import { PersonnelCostDialog } from './PersonnelCostDialog';
 import { PersonnelAllocationDialog } from './PersonnelAllocationDialog';
+import { getErrorMessage, type FinancialDatabase } from './financialDatabase';
 
 interface Profile {
   id: string;
@@ -40,6 +41,15 @@ interface ClientRef {
   name: string;
 }
 
+interface PersonnelAllocationRow {
+  user_id: string;
+  client_id: string;
+  allocation_percent: number;
+  effective_from: string;
+}
+
+const db = supabase as unknown as FinancialDatabase;
+
 export function PersonnelCostsTab() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -66,10 +76,10 @@ export function PersonnelCostsTab() {
     setLoading(true);
     try {
       // Fetch all active profiles
-      const { data: profilesData, error: profilesError } = await supabase
-        .from('profiles')
+      const { data: profilesData, error: profilesError } = await db
+        .from<Profile>('profiles')
         .select('id, email, full_name')
-        .eq('is_approved', true as any)
+        .eq('is_approved', true)
         .order('full_name');
 
       if (profilesError) throw profilesError;
@@ -85,23 +95,23 @@ export function PersonnelCostsTab() {
       setPersonnelCosts(costsData || []);
 
       // Fetch active clients (para o editor de alocação).
-      const { data: clientsData } = await supabase
-        .from('clients')
+      const { data: clientsData } = await db
+        .from<ClientRef>('clients')
         .select('id, name')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
-      setClients((clientsData as any) || []);
+      setClients(clientsData || []);
 
       // Fetch allocations vigentes (maior effective_from <= fim do mês) por usuário.
       const monthEndStr = format(monthEnd, 'yyyy-MM-dd');
-      const { data: allocData } = await (supabase as any)
-        .from('personnel_client_allocations')
+      const { data: allocData } = await db
+        .from<PersonnelAllocationRow>('personnel_client_allocations')
         .select('user_id, client_id, allocation_percent, effective_from')
         .lte('effective_from', monthEndStr)
         .order('effective_from', { ascending: false });
       const latestByUserClient: Record<string, number> = {};
       const seen = new Set<string>();
-      (allocData || []).forEach((row: any) => {
+      (allocData || []).forEach((row) => {
         const key = `${row.user_id}|${row.client_id}`;
         if (seen.has(key)) return;
         seen.add(key);
@@ -151,10 +161,10 @@ export function PersonnelCostsTab() {
         Object.entries(commissionMap).map(([user_id, total]) => ({ user_id, total }))
       );
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao carregar dados',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -252,10 +262,10 @@ export function PersonnelCostsTab() {
 
       setDialogOpen(false);
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao salvar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }

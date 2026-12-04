@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -70,14 +69,14 @@ export function UnifiedCheckinManager() {
       .from('daily_checkin_settings')
       .select('client_id, checkin_time, checkout_time, timezone, checkin_enabled, clients(id, name)')
       .eq('user_id', user.id)
-      .eq('checkin_enabled', true as any);
+      .eq('checkin_enabled', 'true');
 
     const clients: UserClient[] = (settingsData || [])
-      .filter(s => s.clients)
-      .map(s => ({
-        id: (s.clients as any).id,
-        name: (s.clients as any).name
-      }));
+      .map((setting) => {
+        const client = Array.isArray(setting.clients) ? setting.clients[0] : setting.clients;
+        return client ? { id: client.id, name: client.name } : null;
+      })
+      .filter((client): client is UserClient => client !== null);
 
     const newSettingsMap = new Map<string, CheckinSettings>();
     (settingsData || []).forEach(s => {
@@ -152,7 +151,7 @@ export function UnifiedCheckinManager() {
       .filter(l => l.clients)
       .map(l => ({
         id: l.client_id,
-        name: (l.clients as any).name
+        name: Array.isArray(l.clients) ? l.clients[0]?.name ?? "" : l.clients?.name ?? "",
       }));
 
     const clientIds = needCheckout.map(c => c.id);

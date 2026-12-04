@@ -100,7 +100,7 @@ export default function MeetingEditDialog({
   // na lista mesmo desconectado, senão o Select ficaria sem rótulo ao editar
   // reuniões antigas (e trocaria o vendedor sem querer ao salvar).
   const selectableReps = useMemo(() => {
-    const currentRepId = (meeting as any)?.performer_user_id;
+    const currentRepId = meeting?.performer_user_id;
     return bookableUsers.filter(
       (rep) => rep.is_calendar_connected || rep.id === currentRepId,
     );
@@ -113,7 +113,7 @@ export default function MeetingEditDialog({
       setGuestEmail(meeting.guest_email || '');
       setGuestCompany(meeting.guest_company || '');
       setAdditionalGuests(meeting.additional_guests || []);
-      setSelectedRepId((meeting as any).performer_user_id || '');
+      setSelectedRepId(meeting.performer_user_id || '');
       setNewGuestEmail('');
       setErrors({});
       setBusySlotDetected(false);

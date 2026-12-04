@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,13 +25,94 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { checkinString, isCheckinJsonRecord, parseCheckinJsonRecords } from "./checkinJson";
+
+interface CheckinEditedChange {
+  title?: string;
+  from?: string;
+  to?: string;
+  done?: boolean;
+  field?: string;
+  start_time?: string;
+  end_time?: string;
+}
+
+interface CheckinEditedData {
+  editor_name?: string;
+  log_date?: string;
+  client_name?: string;
+  changes: {
+    added: CheckinEditedChange[];
+    removed: CheckinEditedChange[];
+    renamed: CheckinEditedChange[];
+    status_changed: CheckinEditedChange[];
+    text_changes: CheckinEditedChange[];
+    time_changes: CheckinEditedChange[];
+    reordered: boolean;
+  };
+  snapshot: CheckinEditedChange[];
+}
 
 interface CheckinEditedNotification {
   id: string;
   title: string;
   message: string | null;
   created_at: string;
-  data: any;
+  data: CheckinEditedData | null;
+}
+
+function parseChange(value: unknown): CheckinEditedChange | null {
+  if (!isCheckinJsonRecord(value)) return null;
+  return {
+    title: checkinString(value.title),
+    from: checkinString(value.from),
+    to: checkinString(value.to),
+    done: value.done === true,
+    field: checkinString(value.field),
+    start_time: checkinString(value.start_time),
+    end_time: checkinString(value.end_time),
+  };
+}
+
+function parseChanges(value: unknown): CheckinEditedChange[] {
+  return parseCheckinJsonRecords(value)
+    .map(parseChange)
+    .filter((change): change is CheckinEditedChange => change !== null);
+}
+
+function parseNotificationData(value: unknown): CheckinEditedData | null {
+  if (!isCheckinJsonRecord(value)) return null;
+  const rawChanges = isCheckinJsonRecord(value.changes) ? value.changes : {};
+  return {
+    editor_name: checkinString(value.editor_name),
+    log_date: checkinString(value.log_date),
+    client_name: checkinString(value.client_name),
+    changes: {
+      added: parseChanges(rawChanges.added),
+      removed: parseChanges(rawChanges.removed),
+      renamed: parseChanges(rawChanges.renamed),
+      status_changed: parseChanges(rawChanges.status_changed),
+      text_changes: parseChanges(rawChanges.text_changes),
+      time_changes: parseChanges(rawChanges.time_changes),
+      reordered: rawChanges.reordered === true,
+    },
+    snapshot: parseChanges(value.snapshot),
+  };
+}
+
+function parseNotification(value: unknown): CheckinEditedNotification | null {
+  if (!isCheckinJsonRecord(value)) return null;
+  const id = checkinString(value.id);
+  const title = checkinString(value.title);
+  const created_at = checkinString(value.created_at);
+  if (!id || !title || !created_at) return null;
+  return {
+    id,
+    title,
+    message: typeof value.message === "string" ? value.message : null,
+    created_at,
+    data: parseNotificationData(value.data),
+  };
 }
 
 /**
@@ -63,7 +143,7 @@ export function CheckinEditedAlert() {
       .limit(50);
 
     if (data && data.length > 0) {
-      setQueue(data as CheckinEditedNotification[]);
+      setQueue(data.map(parseNotification).filter((notification): notification is CheckinEditedNotification => notification !== null));
       setIndex(0);
       setOpen(true);
     }
@@ -89,8 +169,9 @@ export function CheckinEditedAlert() {
           filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
-          const n = payload.new as any;
-          if (n.type !== "checkin_edited") return;
+          if (!isCheckinJsonRecord(payload.new) || payload.new.type !== "checkin_edited") return;
+          const n = parseNotification(payload.new);
+          if (!n) return;
           setQueue((prev) => {
             if (prev.some((p) => p.id === n.id)) return prev;
             return [
@@ -138,16 +219,16 @@ export function CheckinEditedAlert() {
 
   if (!current) return null;
 
-  const d = current.data || {};
-  const changes = d.changes || {};
-  const added = changes.added || [];
-  const removed = changes.removed || [];
-  const renamed = changes.renamed || [];
-  const statusChanged = changes.status_changed || [];
-  const textChanges = changes.text_changes || [];
-  const timeChanges = changes.time_changes || [];
-  const reordered = !!changes.reordered;
-  const snapshot = Array.isArray(d.snapshot) ? d.snapshot : [];
+  const d = current.data;
+  const changes = d?.changes;
+  const added = changes?.added ?? [];
+  const removed = changes?.removed ?? [];
+  const renamed = changes?.renamed ?? [];
+  const statusChanged = changes?.status_changed ?? [];
+  const textChanges = changes?.text_changes ?? [];
+  const timeChanges = changes?.time_changes ?? [];
+  const reordered = changes?.reordered ?? false;
+  const snapshot = d?.snapshot ?? [];
   const totalChanges =
     added.length + removed.length + renamed.length + statusChanged.length +
     textChanges.length + timeChanges.length + (reordered ? 1 : 0);
@@ -190,7 +271,7 @@ export function CheckinEditedAlert() {
         <div className="space-y-4">
           {/* What changed */}
           <div className="space-y-1.5">
-            {added.map((t: any, i: number) => (
+            {added.map((t, i) => (
               <ChangeRow
                 key={"a" + i}
                 icon={<Plus className="h-3.5 w-3.5 text-green-600" />}
@@ -198,7 +279,7 @@ export function CheckinEditedAlert() {
                 text={t.title}
               />
             ))}
-            {removed.map((t: any, i: number) => (
+            {removed.map((t, i) => (
               <ChangeRow
                 key={"r" + i}
                 icon={<Trash2 className="h-3.5 w-3.5 text-destructive" />}
@@ -206,7 +287,7 @@ export function CheckinEditedAlert() {
                 text={<span className="line-through text-muted-foreground">{t.title}</span>}
               />
             ))}
-            {renamed.map((t: any, i: number) => (
+            {renamed.map((t, i) => (
               <ChangeRow
                 key={"e" + i}
                 icon={<Pencil className="h-3.5 w-3.5 text-blue-600" />}
@@ -220,7 +301,7 @@ export function CheckinEditedAlert() {
                 }
               />
             ))}
-            {statusChanged.map((t: any, i: number) => (
+            {statusChanged.map((t, i) => (
               <ChangeRow
                 key={"s" + i}
                 icon={
@@ -234,7 +315,7 @@ export function CheckinEditedAlert() {
                 text={t.title}
               />
             ))}
-            {timeChanges.map((t: any, i: number) => (
+            {timeChanges.map((t, i) => (
               <ChangeRow
                 key={"h" + i}
                 icon={<Clock className="h-3.5 w-3.5 text-indigo-600" />}
@@ -256,7 +337,7 @@ export function CheckinEditedAlert() {
                 text="Ordem das tarefas alterada (ver versão atualizada abaixo)"
               />
             )}
-            {textChanges.map((t: any, i: number) => (
+            {textChanges.map((t, i) => (
               <div key={"t" + i} className="flex items-start gap-2 text-sm">
                 <span className="shrink-0 mt-0.5">
                   <FileText className="h-3.5 w-3.5 text-amber-600" />
@@ -287,7 +368,7 @@ export function CheckinEditedAlert() {
                 Versão atualizada
               </p>
               <div className="rounded-lg border divide-y bg-muted/20">
-                {snapshot.map((t: any, i: number) => (
+                {snapshot.map((t, i) => (
                   <div key={i} className="flex items-center gap-2 p-2 text-sm">
                     {t.done ? (
                       <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />

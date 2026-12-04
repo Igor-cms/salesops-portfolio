@@ -20,6 +20,22 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
+interface AnthropicMessageResponse {
+  content?: Array<{ type: string; text?: string }>;
+  stop_reason?: string;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+interface ActionItem {
+  title: string;
+  description: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 // Structured Outputs: garante a forma do JSON na própria API (sem parsing frágil).
 const OUTPUT_SCHEMA = {
   type: 'object',
@@ -70,7 +86,8 @@ serve(async (req) => {
       .from('ai_usage_log')
       .select('estimated_cost_usd')
       .gte('created_at', monthStartIso());
-    const spentThisMonth = (monthRows || []).reduce((acc: number, r: any) => acc + Number(r.estimated_cost_usd || 0), 0);
+    const spentThisMonth = ((monthRows || []) as Array<{ estimated_cost_usd: number | string | null }>)
+      .reduce((acc, r) => acc + Number(r.estimated_cost_usd || 0), 0);
     if (spentThisMonth >= AI_MONTHLY_BUDGET_USD) {
       console.warn(`[budget] limite mensal atingido: US$ ${spentThisMonth.toFixed(2)} / ${AI_MONTHLY_BUDGET_USD}`);
       return new Response(JSON.stringify({
@@ -139,7 +156,7 @@ Resultados esperados:
       throw new Error(`Anthropic API error: ${status}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as AnthropicMessageResponse;
 
     // Registra o custo desta chamada (mesmo em recusa, houve consumo de tokens).
     const usage = data.usage || {};
@@ -160,7 +177,7 @@ Resultados esperados:
       model: MODEL,
       system_prompt: systemPrompt,
       user_prompt: String(rawText).slice(0, 20000),
-      response_text: ((data.content || []).find((b: any) => b.type === 'text')?.text) || null,
+      response_text: data.content?.find((block) => block.type === 'text')?.text || null,
       input_tokens: inTok,
       output_tokens: outTok,
       estimated_cost_usd: Number(cost.toFixed(5)),
@@ -173,8 +190,8 @@ Resultados esperados:
       });
     }
 
-    const textBlock = (data.content || []).find((b: any) => b.type === 'text');
-    let parsed: any;
+    const textBlock = data.content?.find((block) => block.type === 'text');
+    let parsed: unknown;
     try {
       parsed = JSON.parse(textBlock?.text || '');
     } catch (e) {
@@ -182,14 +199,19 @@ Resultados esperados:
       throw new Error('A IA retornou um formato inválido. Tente novamente.');
     }
 
-    const allowed = ['low', 'medium', 'high', 'urgent'];
+    if (!isRecord(parsed)) throw new Error('A IA retornou um formato inválido. Tente novamente.');
+    const allowed: ActionItem['priority'][] = ['low', 'medium', 'high', 'urgent'];
     const actionItems = (Array.isArray(parsed.action_items) ? parsed.action_items : [])
-      .map((it: any) => ({
-        title: String(it.title || '').trim(),
-        description: it.description ? String(it.description).trim() : '',
-        priority: allowed.includes(String(it.priority)) ? String(it.priority) : 'medium',
-      }))
-      .filter((it: any) => it.title);
+      .filter(isRecord)
+      .map((item): ActionItem => {
+        const priority = String(item.priority);
+        return {
+          title: String(item.title || '').trim(),
+          description: item.description ? String(item.description).trim() : '',
+          priority: allowed.includes(priority as ActionItem['priority']) ? priority as ActionItem['priority'] : 'medium',
+        };
+      })
+      .filter((item) => item.title);
 
     return new Response(
       JSON.stringify({ summary: typeof parsed.summary === 'string' ? parsed.summary : '', actionItems }),

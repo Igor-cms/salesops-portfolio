@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -71,11 +70,7 @@ export function BirthdayAlert() {
         // Column may not exist yet (migration not applied) — fail silently.
         if (error || !data || cancelled) return;
 
-        // Drop deactivated users (is_active may arrive as boolean or string —
-        // same handling as the rest of the app).
-        const todays = (data as any[]).filter(
-          (p) => p.is_active !== false && p.is_active !== "false",
-        );
+        const todays = data.filter((person) => person.is_active !== "false");
         if (todays.length === 0) return;
 
         const isSelfBirthday = todays.some((p) => p.id === user.id);

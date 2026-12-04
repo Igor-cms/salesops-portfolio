@@ -16,6 +16,7 @@ import { TransactionsList } from './TransactionsList';
 import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { getErrorMessage, type FinancialDatabase } from './financialDatabase';
 
 export interface Transaction {
   id: string;
@@ -40,6 +41,8 @@ interface Client {
   id: string;
   name: string;
 }
+
+const db = supabase as unknown as FinancialDatabase;
 
 export function TransactionsTab() {
   const { user } = useAuth();
@@ -94,19 +97,19 @@ export function TransactionsTab() {
       setTransactions((transactionsData || []) as Transaction[]);
 
       // Fetch clients for the dialog
-      const { data: clientsData, error: clientsError } = await supabase
-        .from('clients')
+      const { data: clientsData, error: clientsError } = await db
+        .from<Client>('clients')
         .select('id, name')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
 
       if (clientsError) throw clientsError;
       setClients(clientsData || []);
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao carregar dados',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -139,18 +142,18 @@ export function TransactionsTab() {
       });
 
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao excluir',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
   };
 
-  const handleStatusChange = async (transaction: Transaction, newStatus: string) => {
+  const handleStatusChange = async (transaction: Transaction, newStatus: Transaction['status']) => {
     try {
-      const updateData: any = { status: newStatus };
+      const updateData: Partial<Pick<Transaction, 'status' | 'actual_date'>> = { status: newStatus };
       
       if (newStatus === 'paid' || newStatus === 'received') {
         updateData.actual_date = new Date().toISOString().split('T')[0];
@@ -171,10 +174,10 @@ export function TransactionsTab() {
       });
 
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao atualizar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
@@ -231,10 +234,10 @@ export function TransactionsTab() {
 
       setDialogOpen(false);
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao salvar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
@@ -354,7 +357,14 @@ export function TransactionsTab() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={filterType} onValueChange={(v) => setFilterType(v as any)}>
+              <Select
+                value={filterType}
+                onValueChange={(value) => {
+                  if (value === 'all' || value === 'income' || value === 'expense') {
+                    setFilterType(value);
+                  }
+                }}
+              >
                 <SelectTrigger className="w-32">
                   <SelectValue />
                 </SelectTrigger>
@@ -396,7 +406,13 @@ export function TransactionsTab() {
           </div>
         </CardHeader>
         <CardContent>
-          <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as any)} className="space-y-4">
+          <Tabs
+            value={viewMode}
+            onValueChange={(value) => {
+              if (value === 'calendar' || value === 'list') setViewMode(value);
+            }}
+            className="space-y-4"
+          >
             <TabsList>
               <TabsTrigger value="calendar">
                 <CalendarIcon className="h-4 w-4 mr-2" />

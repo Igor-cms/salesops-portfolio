@@ -32,7 +32,7 @@ export function useCommercialTerms(clientId: string | null | undefined) {
     queryKey: ['commercial-terms', clientId],
     enabled: !!clientId,
     queryFn: async (): Promise<CommercialTerms | null> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_commercial_terms')
         .select('client_id, free_shipping_threshold, free_shipping_notes, moq_value, moq_unit, notes, source_url')
         .eq('client_id', clientId as string)
@@ -44,7 +44,7 @@ export function useCommercialTerms(clientId: string | null | undefined) {
 
   const save = useMutation({
     mutationFn: async (patch: Partial<CommercialTerms>) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('client_commercial_terms')
         .upsert(
           { client_id: clientId, ...patch, updated_at: new Date().toISOString() },
@@ -65,7 +65,7 @@ export function useCatalogItems(clientId: string | null | undefined) {
     queryKey: ['catalog-items', clientId],
     enabled: !!clientId,
     queryFn: async (): Promise<CatalogItem[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_catalog_items')
         .select('id, client_id, name, description, price, origin, roast, url, image_url, in_stock, sort_order')
         .eq('client_id', clientId as string)
@@ -81,7 +81,7 @@ export function useCatalogItems(clientId: string | null | undefined) {
   const upsert = useMutation({
     mutationFn: async (item: Partial<CatalogItem> & { name: string }) => {
       const payload: Record<string, unknown> = { ...item, client_id: clientId, updated_at: new Date().toISOString() };
-      const { error } = await (supabase as any).from('client_catalog_items').upsert(payload);
+      const { error } = await supabase.from('client_catalog_items').upsert(payload);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -89,7 +89,7 @@ export function useCatalogItems(clientId: string | null | undefined) {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any).from('client_catalog_items').delete().eq('id', id);
+      const { error } = await supabase.from('client_catalog_items').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,

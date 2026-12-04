@@ -6,12 +6,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, startOfMonth } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // Tabela nova, ainda fora do types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
 
 export interface CommissionOverride {
   profile_id: string;
+  reference_month?: string;
+  updated_by?: string | null;
+  updated_at?: string;
   valor_leads: number | null;
   valor_meetings: number | null;
   valor_deals: number | null;
@@ -60,12 +64,12 @@ export function useCommissionOverrides(month: Date, managerId?: string | null) {
     queryKey: ['commission-overrides', reference],
     queryFn: async () => {
       const { data, error } = await db
-        .from('commission_overrides')
+        .from<CommissionOverride>('commission_overrides')
         .select('profile_id, valor_leads, valor_meetings, valor_deals, motivo')
         .eq('reference_month', reference);
       if (error) throw error;
       const map: OverridesByProfile = {};
-      for (const row of (data ?? []) as any[]) {
+      for (const row of data ?? []) {
         map[row.profile_id] = {
           profile_id: row.profile_id,
           valor_leads: numOrNull(row.valor_leads),
@@ -97,7 +101,7 @@ export function useCommissionOverrides(month: Date, managerId?: string | null) {
       // guardando três nulos.
       if (leads === null && meetings === null && deals === null) {
         const { error } = await db
-          .from('commission_overrides')
+          .from<CommissionOverride>('commission_overrides')
           .delete()
           .eq('profile_id', profileId)
           .eq('reference_month', reference);
@@ -105,7 +109,7 @@ export function useCommissionOverrides(month: Date, managerId?: string | null) {
         return;
       }
 
-      const { error } = await db.from('commission_overrides').upsert(
+      const { error } = await db.from<CommissionOverride>('commission_overrides').upsert(
         {
           profile_id: profileId,
           reference_month: reference,

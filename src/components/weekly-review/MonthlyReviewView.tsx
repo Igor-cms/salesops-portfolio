@@ -44,7 +44,7 @@ function useMonthlyReview(year: number, month: number) {
       const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
       const nextMonth = new Date(year, month, 1).toISOString().slice(0, 10);
 
-      const { data: clients } = await (supabase as any)
+      const { data: clients } = await supabase
         .from('clients')
         .select('id, name, currency, pipedrive_pipeline_id')
         .eq('is_active', true)
@@ -53,14 +53,14 @@ function useMonthlyReview(year: number, month: number) {
       const results: ClientMonth[] = [];
       for (const c of clients || []) {
         const [planningRes, wonRes] = await Promise.all([
-          (supabase as any)
+          supabase
             .from('monthly_planning')
             .select('id, revenue_target, main_objective')
             .eq('client_id', c.id)
             .eq('year', year)
             .eq('month', month)
             .maybeSingle(),
-          (supabase as any)
+          supabase
             .from('pipedrive_deals')
             .select('amount')
             .eq('client_id', c.id)
@@ -70,7 +70,7 @@ function useMonthlyReview(year: number, month: number) {
         ]);
         let decisions: ClientMonth['decisions'] = [];
         if (planningRes.data?.id) {
-          const { data: decs } = await (supabase as any)
+          const { data: decs } = await supabase
             .from('monthly_decisions')
             .select('id, decision, recommendation')
             .eq('planning_id', planningRes.data.id)
@@ -82,13 +82,13 @@ function useMonthlyReview(year: number, month: number) {
           name: c.name,
           currency: c.currency,
           revenueTarget: planningRes.data?.revenue_target ?? null,
-          revenueWon: (wonRes.data || []).reduce((acc: number, d: any) => acc + Number(d.amount || 0), 0),
+          revenueWon: (wonRes.data || []).reduce((acc, d) => acc + Number(d.amount || 0), 0),
           mainObjective: planningRes.data?.main_objective ?? null,
           decisions,
         });
       }
 
-      const { data: commitments } = await (supabase as any)
+      const { data: commitments } = await supabase
         .from('weekly_commitments')
         .select('id, description, owner_name, status, client_id')
         .gte('week_end_date', monthStart)

@@ -227,7 +227,7 @@ export const CalendarView = ({ isModal = false }: { isModal?: boolean }) => {
     const slotStart = new Date(selectedDate);
     slotStart.setHours(h, m, 0, 0);
     const slotEnd = new Date(slotStart.getTime() + 30 * 60 * 1000);
-    const isBusy = calendarEvents.some((event: any) => {
+    const isBusy = calendarEvents.some((event) => {
       if (event.allDay) return false;
       try {
         const es = toZonedTime(new Date(event.start), timezone);

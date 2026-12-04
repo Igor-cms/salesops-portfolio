@@ -83,7 +83,7 @@ export function useCopilotDealContext(
       // Pessoa, organização e histórico não dependem do canvas
       const [personRes, orgRes, historyActsRes, notesRes, stageRes] = await Promise.all([
         d.person_pipedrive_id
-          ? (supabase as any)
+          ? supabase
               .from('pipedrive_persons')
               .select('name, primary_email, primary_phone')
               .eq('client_id', clientId)
@@ -91,21 +91,21 @@ export function useCopilotDealContext(
               .maybeSingle()
           : Promise.resolve({ data: null }),
         d.org_pipedrive_id
-          ? (supabase as any)
+          ? supabase
               .from('pipedrive_organizations')
               .select('name')
               .eq('client_id', clientId)
               .eq('pipedrive_id', d.org_pipedrive_id)
               .maybeSingle()
           : Promise.resolve({ data: null }),
-        (supabase as any)
+        supabase
           .from('pipedrive_activities')
           .select('subject, type, due_date, done, note')
           .eq('client_id', clientId)
           .eq('deal_pipedrive_id', d.pipedrive_id)
           .order('due_date', { ascending: false })
           .limit(6),
-        (supabase as any)
+        supabase
           .from('pipedrive_notes')
           .select('content, user_name, pipedrive_add_time')
           .eq('client_id', clientId)
@@ -113,7 +113,7 @@ export function useCopilotDealContext(
           .order('pipedrive_add_time', { ascending: false })
           .limit(3),
         d.stage_id
-          ? (supabase as any)
+          ? supabase
               .from('pipedrive_stages')
               .select('name, pipeline_id')
               .eq('client_id', clientId)
@@ -151,7 +151,7 @@ export function useCopilotDealContext(
       const pipelineId = stageRes.data?.pipeline_id;
       if (!pipelineId) return ctx;
 
-      const { data: canvas } = await (supabase as any)
+      const { data: canvas } = await supabase
         .from('sales_model_canvas')
         .select('id')
         .eq('client_id', clientId)
@@ -161,13 +161,13 @@ export function useCopilotDealContext(
       if (!canvas) return ctx;
 
       const [configRes, flowsRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('canvas_stage_config')
           .select('id, stage_name, objective, exit_validation, stagnation_days')
           .eq('canvas_id', canvas.id)
           .eq('pipedrive_stage_id', d.stage_id)
           .maybeSingle(),
-        (supabase as any)
+        supabase
           .from('canvas_cadence_flows')
           .select('id')
           .eq('canvas_id', canvas.id)
@@ -180,12 +180,12 @@ export function useCopilotDealContext(
       if (flowIds.length === 0) return ctx;
 
       const [stepsRes, progressRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('canvas_cadence_steps')
           .select('id, day_number, channel, action_type, subject, copy_template, call_script, notes, cadence_flow_id')
           .in('cadence_flow_id', flowIds)
           .order('day_number', { ascending: true }),
-        (supabase as any)
+        supabase
           .from('deal_cadence_progress')
           .select('id, deal_id, cadence_flow_id, current_step_id, is_active')
           .eq('deal_id', d.id)

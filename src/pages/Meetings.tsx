@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import MeetingsStatDialog, { StatFilterKey } from '@/components/meetings/MeetingsStatDialog';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -74,7 +73,7 @@ export default function Meetings() {
       const { data, error } = await supabase
         .from('profiles')
         .select('id, full_name, email')
-        .eq('is_approved', true as any)
+        .eq('is_approved', true)
         .eq('is_active', 'true')
         .order('full_name');
       if (error) throw error;
@@ -89,7 +88,7 @@ export default function Meetings() {
       const { data, error } = await supabase
         .from('clients')
         .select('id, name')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
       if (error) throw error;
       return data || [];
@@ -160,7 +159,7 @@ export default function Meetings() {
 
       const uniqueCompanies = new Set(
         (companiesRes.data || [])
-          .map((m: any) => m.guest_company?.trim().toLowerCase())
+          .map((m) => m.guest_company?.trim().toLowerCase())
           .filter(Boolean)
       ).size;
 

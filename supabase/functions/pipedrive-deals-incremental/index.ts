@@ -24,6 +24,8 @@ import {
   buildLabelNameMapFromDb,
   buildStageNameMap,
   corsHeaders,
+  isPipedriveEntityPayload,
+  isRecord,
   fetchPipedriveLabelMap,
   fetchWithRetry,
   formatPipedriveTimestamp,
@@ -36,21 +38,21 @@ import {
   mapProductToRow,
   mapUserToRow,
   type PipedriveDealPayload,
+  type PipedriveEntityPayload,
+  type PipedriveSupabaseClient,
   upsertLabelDictionary,
 } from '../_shared/pipedrive.ts';
 
 interface RecentsItem {
   item: string;
-  // deno-lint-ignore no-explicit-any
-  data: any;
+  data: unknown;
 }
 
 // item do /recents -> tabela-espelho + mapper. Deals tem tratamento proprio
 // (stage/label/won) dentro do loop.
 const RECENTS_ENTITIES: Record<
   string,
-  // deno-lint-ignore no-explicit-any
-  { table: string; map: (item: any, clientId: string) => Record<string, unknown>; deletable: boolean }
+  { table: string; map: (item: PipedriveEntityPayload, clientId: string) => Record<string, unknown>; deletable: boolean }
 > = {
   person: { table: 'pipedrive_persons', map: mapPersonToRow, deletable: true },
   organization: { table: 'pipedrive_organizations', map: mapOrganizationToRow, deletable: true },
@@ -73,7 +75,7 @@ Deno.serve(async (req) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  const supabase = createClient(supabaseUrl, supabaseServiceKey);
+  const supabase: PipedriveSupabaseClient = createClient(supabaseUrl, supabaseServiceKey);
 
   let logId: string | null = null;
   let clientId: string | undefined;
@@ -185,21 +187,28 @@ Deno.serve(async (req) => {
       const limitHdr = response.headers.get('x-daily-ratelimit-token-limit');
       if (remainingHdr != null) tokensRemaining = parseInt(remainingHdr, 10);
       if (limitHdr != null) tokensLimit = parseInt(limitHdr, 10);
-      const data = await response.json();
-
-      const items = (data.data ?? []) as RecentsItem[];
+      const responseBody: unknown = await response.json();
+      if (!isRecord(responseBody)) throw new Error('Invalid Pipedrive recents response');
+      const items: RecentsItem[] = Array.isArray(responseBody.data)
+        ? responseBody.data.filter(
+            (item): item is RecentsItem =>
+              isRecord(item) && typeof item.item === 'string' && 'data' in item,
+          )
+        : [];
       for (const item of items) {
         // /recents pode devolver data como objeto ou (para alguns tipos) array.
         const payloads = Array.isArray(item.data) ? item.data : [item.data];
-        for (const payload of payloads) {
-          if (!payload || payload.id == null) continue;
+        for (const rawPayload of payloads) {
+          if (!isPipedriveEntityPayload(rawPayload)) continue;
+          const payload = rawPayload;
           const isDeleted = payload.deleted === true || payload.active_flag === false;
 
           if (item.item === 'deal') {
+            const deal = payload as unknown as PipedriveDealPayload;
             if (isDeleted) {
               deleteIds.push(payload.id.toString());
             } else {
-              upserts.push(mapDealToRow(payload, clientId, wonStageIds, stageNameMap, labelMap));
+              upserts.push(mapDealToRow(deal, clientId, wonStageIds, stageNameMap, labelMap));
             }
             continue;
           }
@@ -218,7 +227,9 @@ Deno.serve(async (req) => {
         }
       }
 
-      hasMore = data.additional_data?.pagination?.more_items_in_collection === true;
+      const additionalData = isRecord(responseBody.additional_data) ? responseBody.additional_data : null;
+      const pagination = additionalData && isRecord(additionalData.pagination) ? additionalData.pagination : null;
+      hasMore = pagination?.more_items_in_collection === true;
       start += RECENTS_PAGE_LIMIT;
       pageNum++;
       console.log(

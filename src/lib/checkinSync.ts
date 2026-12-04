@@ -33,6 +33,8 @@ export interface FieldChange {
 
 const txt = (v: unknown) => (v == null ? "" : String(v)).trim();
 const num = (v: unknown) => Number(v) || 0;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
 // Data de hoje (YYYY-MM-DD) no fuso configurado para o check-in.
 export function todayInTimezone(timezone?: string | null): string {
@@ -90,13 +92,13 @@ export async function pushCommonFieldsToSettings(
         client_id: clientId,
         manager_direction: c.manager_direction || null,
         manager_question: c.manager_question || null,
-        override_daily_meetings: num(c.daily_meetings_target),
-        override_daily_orders: num(c.daily_orders_target),
-        override_daily_revenue: num(c.daily_revenue_target),
-        use_auto_calculated_meetings: false,
-        use_auto_calculated_orders: false,
-        use_auto_calculated_revenue: false,
-      } as any,
+        override_daily_meetings: String(num(c.daily_meetings_target)),
+        override_daily_orders: String(num(c.daily_orders_target)),
+        override_daily_revenue: String(num(c.daily_revenue_target)),
+        use_auto_calculated_meetings: "false",
+        use_auto_calculated_orders: "false",
+        use_auto_calculated_revenue: "false",
+      },
       { onConflict: "user_id,client_id" },
     );
   if (error) throw error;
@@ -119,7 +121,7 @@ export async function pushManagerFieldsToSettings(
         client_id: clientId,
         manager_direction: managerDirection || null,
         manager_question: managerQuestion || null,
-      } as any,
+      },
       { onConflict: "user_id,client_id" },
     );
   if (error) throw error;
@@ -137,7 +139,7 @@ export interface DevTaskItem {
   end_time?: string | null;
 }
 
-function parseArr(v: unknown): any[] {
+function parseArr(v: unknown): unknown[] {
   if (Array.isArray(v)) return v;
   if (typeof v === "string") {
     try {
@@ -148,6 +150,18 @@ function parseArr(v: unknown): any[] {
     }
   }
   return [];
+}
+
+function taskItems(value: unknown): DevTaskItem[] {
+  return parseArr(value)
+    .filter(isRecord)
+    .filter((item) => item.id != null)
+    .map((item) => ({
+      id: String(item.id),
+      title: String(item.title ?? ""),
+      start_time: typeof item.start_time === "string" ? item.start_time : null,
+      end_time: typeof item.end_time === "string" ? item.end_time : null,
+    }));
 }
 
 const taskTitle = (t: string | null | undefined) => (t || "").trim() || "Sem título";
@@ -195,7 +209,7 @@ export async function applyDevTaskSessionToTemplate(
         start_time: t.start_time || null,
         end_time: t.end_time || null,
         is_active: true,
-      } as any,
+      },
       { onConflict: "id" },
     );
     if (error) throw error;
@@ -232,22 +246,17 @@ export async function syncTemplateToOpenDevLog(
     .eq("is_active", true)
     .order("sort_order", { ascending: true });
 
-  const before: DevTaskItem[] = parseArr((log as any).priorities).map((p) => ({
-    id: p.id,
-    title: p.title,
-    start_time: p.start_time ?? null,
-    end_time: p.end_time ?? null,
-  }));
+  const before = taskItems(log.priorities);
 
   // As subtarefas são o recorte do DIA e não existem no modelo reutilizável —
   // reconstruir as prioridades a partir dele apagaria o que o dev escreveu no
   // check-in. Reanexamos por id (ver src/lib/devSubtasks.ts).
   const prevSubtasks = indexSubtasksByTask(
-    parseArr((log as any).priorities),
-    parseArr((log as any).checkout_custom_goals_achieved),
+    log.priorities,
+    log.checkout_custom_goals_achieved,
   );
 
-  const newPriorities = (tmpl || []).map((t: any) => ({
+  const newPriorities = (tmpl || []).map((t) => ({
     id: t.id,
     title: t.title,
     type: "dev_task",
@@ -258,18 +267,30 @@ export async function syncTemplateToOpenDevLog(
 
   // Preserva o status de conclusão (inclusive "em andamento" e sua previsão)
   // das tarefas que sobreviveram.
-  const prevDone = new Map(parseArr((log as any).checkout_custom_goals_achieved).map((d) => [d.id, d]));
+  const prevDone = new Map(
+    parseArr(log.checkout_custom_goals_achieved)
+      .filter(isRecord)
+      .filter((item) => item.id != null)
+      .map((item) => [String(item.id), item] as const),
+  );
   const newDone = newPriorities.map((p) => {
-    const prev = prevDone.get(p.id) as any;
+    const prev = prevDone.get(p.id);
     const status = parseTaskStatus(prev?.status);
+    const forecastHistory = Array.isArray(prev?.forecast_history)
+      ? prev.forecast_history.filter((date): date is string => typeof date === "string")
+      : [];
     return {
       id: p.id,
       title: p.title,
       status,
       // O prazo pertence à tarefa ABERTA: só some quando ela é concluída.
-      forecast_date: status === "done" ? null : (prev?.forecast_date ?? null),
-      forecast_history:
-        status === "done" || !Array.isArray(prev?.forecast_history) ? [] : prev.forecast_history,
+      forecast_date:
+        status === "done"
+          ? null
+          : typeof prev?.forecast_date === "string"
+            ? prev.forecast_date
+            : null,
+      forecast_history: status === "done" ? [] : forecastHistory,
       is_extra: false,
       start_time: p.start_time,
       end_time: p.end_time,
@@ -279,12 +300,15 @@ export async function syncTemplateToOpenDevLog(
 
   await supabase
     .from("daily_checkin_logs")
-    .update({ priorities: newPriorities, checkout_custom_goals_achieved: newDone } as any)
-    .eq("id", (log as any).id);
+    .update({
+      priorities: newPriorities,
+      checkout_custom_goals_achieved: JSON.stringify(newDone),
+    })
+    .eq("id", log.id);
 
   return {
-    logId: (log as any).id,
-    logDate: (log as any).log_date,
+    logId: log.id,
+    logDate: log.log_date,
     before,
     after: newPriorities.map((p) => ({ id: p.id, title: p.title, start_time: p.start_time, end_time: p.end_time })),
   };
@@ -351,9 +375,9 @@ export async function insertCheckinEditedNotification(opts: {
     changes: c,
   };
 
-  const { error } = await supabase.from("notifications").insert({ ...baseRow, data: dataPayload } as any);
+  const { error } = await supabase.from("notifications").insert({ ...baseRow, data: dataPayload });
   if (error) {
-    const retry = await supabase.from("notifications").insert(baseRow as any);
+    const retry = await supabase.from("notifications").insert(baseRow);
     if (retry.error) throw retry.error;
   }
 }

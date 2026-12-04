@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -14,6 +13,7 @@ import { Progress } from "@/components/ui/progress";
 import { Sun, Target, ListChecks, MessageSquare, CheckCircle2, Calendar, Users, Activity, Building2, Loader2, ArrowLeft, ArrowRight, GripVertical, Plus, X, CornerDownRight, ChevronDown, ChevronRight } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { ForecastDatePicker } from "./ForecastDatePicker";
 import { STD_ATIVIDADES, resolveStdTarget, subGoalIds } from '@/lib/checkinStdGoals';
@@ -21,7 +21,6 @@ import { parseJsonField } from "@/lib/parseJsonField";
 import {
   type DevSubtask,
   applyForecastChange,
-  isDevTaskEntry,
   makeSubtask,
   parseForecastHistory,
   parseSubtasks,
@@ -59,6 +58,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { notifyCheckinCompleted } from "@/lib/notaFiscalUpload";
+import { parseCheckinJsonRecords } from "./checkinJson";
 
 interface DevCheckinTask {
   id: string;
@@ -78,6 +78,8 @@ interface CustomGoal {
   goal_type: string;
   daily_target: number;
   monthly_target: number;
+  parent_goal_id?: string | null;
+  parent_std_metric?: string | null;
 }
 
 interface FunnelStage {
@@ -106,8 +108,10 @@ interface ClientCheckinData {
     manager_question?: string;
     use_auto_calculated_meetings?: boolean;
     use_auto_calculated_revenue?: boolean;
+    use_auto_calculated_orders?: boolean;
     override_daily_meetings?: number;
     override_daily_revenue?: number;
+    override_daily_orders?: number;
   } | null;
   customGoals: CustomGoal[];
   pipelines: Pipeline[];
@@ -118,6 +122,7 @@ interface ClientCheckinData {
   calculatedGoals: {
     daily_meetings_target: number;
     daily_revenue_target: number;
+    daily_orders_target?: number;
   } | null;
 }
 
@@ -127,6 +132,19 @@ interface Priority {
   priority: string;
   client_id: string;
   client_name?: string;
+}
+
+interface PersistedDevTask {
+  id: string;
+  title: string;
+  status?: unknown;
+  subtasks?: unknown;
+  forecast_date?: unknown;
+  forecast_history?: unknown;
+}
+
+function isPersistedDevTask(value: Record<string, unknown>): value is Record<string, unknown> & PersistedDevTask {
+  return typeof value.id === "string" && typeof value.title === "string";
 }
 
 interface UnifiedCheckinDialogProps {
@@ -440,7 +458,7 @@ export function UnifiedCheckinDialog({
         .select('*')
         .eq('user_id', userId)
         .eq('client_id', clientId)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .is('deleted_at', null)
         .order('sort_order', { ascending: true }),
       supabase
@@ -483,7 +501,7 @@ export function UnifiedCheckinDialog({
         .select('id, title, description, sort_order, start_time, end_time')
         .eq('user_id', userId)
         .eq('client_id', clientId)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('sort_order', { ascending: true })
     ]);
 
@@ -496,12 +514,12 @@ export function UnifiedCheckinDialog({
     // precisa reaparecer, o fechado não.
     if (isDeveloper && developerTasks.length > 0) {
       const templateIds = new Set(developerTasks.map(dt => dt.id));
-      const prevTasks = parseJsonField<any>(previousLogRes.data?.checkout_custom_goals_achieved)
-        .filter(isDevTaskEntry);
+      const prevTasks = parseCheckinJsonRecords(previousLogRes.data?.checkout_custom_goals_achieved)
+        .filter(isPersistedDevTask);
       // Sem check-out no último dia, o planejado do check-in vale como aberto.
       const prevSource = prevTasks.length > 0
         ? prevTasks
-        : parseJsonField<any>(previousLogRes.data?.priorities);
+        : parseCheckinJsonRecords(previousLogRes.data?.priorities).filter(isPersistedDevTask);
 
       const preSelected = new Set<string>();
       const carriedSubtasks = new Map<string, DevSubtask[]>();
@@ -556,7 +574,20 @@ export function UnifiedCheckinDialog({
       }
     }
 
-    const settings = settingsRes.data || {
+    const settingsRow = settingsRes.data;
+    const settings: NonNullable<ClientCheckinData["settings"]> = settingsRow ? {
+      checkin_time: settingsRow.checkin_time,
+      checkout_time: settingsRow.checkout_time,
+      timezone: settingsRow.timezone,
+      manager_direction: settingsRow.manager_direction ?? undefined,
+      manager_question: settingsRow.manager_question ?? undefined,
+      use_auto_calculated_meetings: Boolean(settingsRow.use_auto_calculated_meetings ?? true),
+      use_auto_calculated_revenue: Boolean(settingsRow.use_auto_calculated_revenue ?? true),
+      use_auto_calculated_orders: Boolean(settingsRow.use_auto_calculated_orders ?? true),
+      override_daily_meetings: settingsRow.override_daily_meetings == null ? undefined : Number(settingsRow.override_daily_meetings),
+      override_daily_revenue: settingsRow.override_daily_revenue == null ? undefined : Number(settingsRow.override_daily_revenue),
+      override_daily_orders: settingsRow.override_daily_orders == null ? undefined : Number(settingsRow.override_daily_orders),
+    } : {
       checkin_time: '06:30:00',
       checkout_time: '12:45:00',
       timezone: 'America/Sao_Paulo'
@@ -585,7 +616,7 @@ export function UnifiedCheckinDialog({
       clientName,
       isDeveloper,
       developerTasks,
-      settings: settings as any,
+      settings,
       customGoals: (customGoalsRes.data || []) as unknown as CustomGoal[],
       pipelines,
       funnelStages,
@@ -617,10 +648,10 @@ export function UnifiedCheckinDialog({
 
     // Leads Validados (orders): override do gestor (não há auto-cálculo).
     const getOrders = () => {
-      if ((settings as any).use_auto_calculated_orders && (clientData.calculatedGoals as any)?.daily_orders_target) {
-        return Math.round((clientData.calculatedGoals as any).daily_orders_target);
+      if (settings.use_auto_calculated_orders && clientData.calculatedGoals?.daily_orders_target) {
+        return Math.round(clientData.calculatedGoals.daily_orders_target);
       }
-      return Math.round((settings as any).override_daily_orders || 0);
+      return Math.round(settings.override_daily_orders || 0);
     };
 
     return {
@@ -739,10 +770,10 @@ export function UnifiedCheckinDialog({
         // A tela ja mostrava a meta de Atividades como a soma das submetas
         // (stdValue), mas gravava o valor cru da configuracao. Era dai que vinha
         // a divergencia com a Reuniao Diaria, que sempre somou.
-        const subAtividades = subGoalIds(clientData.customGoals as any, STD_ATIVIDADES);
+        const subAtividades = subGoalIds(clientData.customGoals, STD_ATIVIDADES);
         const metaAtividades = resolveStdTarget(
           subAtividades,
-          clientData.customGoals as any,
+          clientData.customGoals,
           goals.daily_activities,
         );
 
@@ -751,8 +782,8 @@ export function UnifiedCheckinDialog({
           goal_name: g.goal_name,
           goal_type: g.goal_type,
           daily_target: g.daily_target,
-          parent_goal_id: (g as any).parent_goal_id ?? null,
-          parent_std_metric: (g as any).parent_std_metric ?? null
+          parent_goal_id: g.parent_goal_id ?? null,
+          parent_std_metric: g.parent_std_metric ?? null
         }));
 
         const { error } = await supabase
@@ -774,7 +805,9 @@ export function UnifiedCheckinDialog({
             selected_funnel_stages: clientData.isDeveloper ? [] : clientData.selectedStages,
             manager_direction: clientData.settings?.manager_direction || null,
             manager_question: clientData.settings?.manager_question || null
-          } as any, { onConflict: 'user_id,client_id,log_date' });
+          } as unknown as Database["public"]["Tables"]["daily_checkin_logs"]["Insert"], {
+            onConflict: 'user_id,client_id,log_date',
+          });
 
         if (error) throw error;
       }
@@ -1020,7 +1053,7 @@ export function UnifiedCheckinDialog({
               </Label>
               {(() => {
                 const stdSubs = (key: string) =>
-                  (clientData.customGoals as any[]).filter((g) => g.parent_std_metric === key);
+                  clientData.customGoals.filter((g) => g.parent_std_metric === key);
                 // Com submetas, a meta padrão vira a SOMA delas (sobrescreve).
                 const stdValue = (key: string, fallback: number) => {
                   const subs = stdSubs(key);
@@ -1063,7 +1096,7 @@ export function UnifiedCheckinDialog({
 
               {/* Custom Goals — submetas aninhadas no pai (pai = soma) */}
               {clientData.customGoals.length > 0 && (() => {
-                const all = clientData.customGoals as any[];
+                const all = clientData.customGoals;
                 const childrenOf = (id: string) => all.filter((g) => g.parent_goal_id === id);
                 // exclui submetas (de pai custom OU padrão) do nível superior
                 const topLevel = all.filter((g) => !g.parent_goal_id && !g.parent_std_metric);

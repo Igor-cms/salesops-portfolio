@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
@@ -59,7 +58,7 @@ export default function Sales() {
       const { data, error } = await supabase
         .from('profiles')
         .select('id, full_name, email')
-        .eq('is_approved', true as any)
+        .eq('is_approved', true)
         .order('full_name');
       if (error) throw error;
       return data || [];
@@ -73,7 +72,7 @@ export default function Sales() {
       const { data, error } = await supabase
         .from('clients')
         .select('id, name, currency')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
       if (error) throw error;
       return data || [];
@@ -235,14 +234,14 @@ export default function Sales() {
   const stats = useMemo(() => {
     const deals = statsData?.deals ?? [];
     const total = deals.length;
-    const withRep = deals.filter((d: any) => d.assigned_sales_rep_id).length;
+    const withRep = deals.filter((d) => d.assigned_sales_rep_id).length;
 
     const totalRevenue = clientId === 'all'
       ? deals.reduce(
-          (sum: number, d: any) => sum + convertToBRL(d.amount || 0, d.currency || 'BRL'),
+          (sum, d) => sum + convertToBRL(d.amount || 0, d.currency || 'BRL'),
           0
         )
-      : deals.reduce((sum: number, d: any) => sum + (d.amount || 0), 0);
+      : deals.reduce((sum, d) => sum + (d.amount || 0), 0);
 
     const averageTicket = total > 0 ? totalRevenue / total : 0;
     return { total, totalRevenue, averageTicket, withRep };

@@ -77,7 +77,7 @@ function CaptureSuggestionDialog({
   // Monta o item p/ reusar o CopilotCommitDialog (sem atividade: só agenda a próxima)
   useEffect(() => {
     if (!capture.matched_deal_pipedrive_id) return;
-    (supabase as any)
+    supabase
       .from('pipedrive_deals')
       .select('id, pipedrive_id, title, stage_id, person_pipedrive_id, org_pipedrive_id, next_activity_date, pipedrive_update_time, amount, currency, expected_close_date, owner_name')
       .eq('client_id', clientId)

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import {
   GripVertical, ChevronDown, ChevronRight, User, Eye, Save, Check, Building
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAutoCalculatedGoals } from "@/hooks/useAutoCalculatedGoals";
@@ -24,6 +24,7 @@ import { todayInTimezone, diffCommonFields, notifyCheckinOwner } from "@/lib/che
 import { TIMEZONES } from "@/lib/timezones";
 import { DeveloperTasksSection } from "./DeveloperTasksSection";
 import { DeveloperGoalsSection } from "./DeveloperGoalsSection";
+import { parseCheckinJsonRecords } from "./checkinJson";
 
 interface Profile {
   id: string;
@@ -150,7 +151,7 @@ function MemberSettingsCardV2({ member, allClients, initialCheckinCount = 0 }: M
             override_daily_meetings: Number(s.override_daily_meetings) || undefined,
             override_daily_orders: Number(s.override_daily_orders) || undefined,
             checkin_enabled: s.checkin_enabled !== 'false',
-            sales_function: (s as any).sales_function ?? null
+            sales_function: s.sales_function ?? null
           });
         });
 
@@ -205,7 +206,9 @@ function MemberSettingsCardV2({ member, allClients, initialCheckinCount = 0 }: M
           checkout_time: existingSettings.checkout_time + ':00',
           timezone: existingSettings.timezone,
           checkin_enabled: enabled
-        } as any, { onConflict: 'user_id,client_id' });
+        } as unknown as Database["public"]["Tables"]["daily_checkin_settings"]["Insert"], {
+          onConflict: 'user_id,client_id',
+        });
 
       if (error) throw error;
 
@@ -407,16 +410,18 @@ function DevTasksPreview({ memberId, clientId }: { memberId: string; clientId: s
 
       if (logs && logs.length > 0) {
         const log = logs[0];
-        const goalsArray = parseJsonField(log.checkout_custom_goals_achieved);
-        const priorities = parseJsonField(log.priorities);
+        const goalsArray = parseCheckinJsonRecords(log.checkout_custom_goals_achieved);
+        const priorities = parseCheckinJsonRecords(log.priorities);
         const doneIds = new Set<string>();
-        const goalsMap = new Map<string, any>();
-        goalsArray.forEach((g: any) => { if (g?.id) goalsMap.set(g.id, g); });
+        const goalsMap = new Map<string, Record<string, unknown>>();
+        goalsArray.forEach((goal) => {
+          if (typeof goal.id === "string") goalsMap.set(goal.id, goal);
+        });
 
-        if (priorities && Array.isArray(priorities)) {
-          priorities.forEach((p: any) => {
-            if (goalsMap.get(p.id)?.status === "done") {
-              doneIds.add(p.id);
+        if (priorities.length > 0) {
+          priorities.forEach((priority) => {
+            if (typeof priority.id === "string" && goalsMap.get(priority.id)?.status === "done") {
+              doneIds.add(priority.id);
             }
           });
         }
@@ -527,7 +532,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
         .eq('user_id', member.id)
         .eq('client_id', clientId)
         .maybeSingle();
-      if (active) setLastSavedAt((data as any)?.updated_at ?? null);
+      if (active) setLastSavedAt(data?.updated_at ?? null);
     })();
     return () => { active = false; };
   }, [member.id, clientId]);
@@ -563,7 +568,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
       .select('*')
       .eq('user_id', member.id)
       .eq('client_id', clientId)
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .is('deleted_at', null)
       .order('sort_order', { ascending: true });
 
@@ -576,8 +581,8 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
         daily_target: Number(g.daily_target) || 0,
         is_auto_calculated: g.is_auto_calculated ?? true,
         sort_order: g.sort_order ?? 0,
-        parent_goal_id: (g as any).parent_goal_id ?? null,
-        parent_std_metric: (g as any).parent_std_metric ?? null
+        parent_goal_id: g.parent_goal_id ?? null,
+        parent_std_metric: g.parent_std_metric ?? null
       })));
     }
     setGoalsToDelete([]);
@@ -600,7 +605,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
     ]);
   };
 
-  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: any) => {
+  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: string | number | boolean | null) => {
     const updated = [...customGoals];
     updated[index] = { ...updated[index], [field]: value };
     setCustomGoals(updated);
@@ -665,7 +670,9 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
           checkin_enabled: true,
           sales_function: salesFunction === 'auto' ? null : salesFunction,
           updated_at: savedAtIso
-        } as any, { onConflict: 'user_id,client_id' });
+        } as unknown as Database["public"]["Tables"]["daily_checkin_settings"]["Insert"], {
+          onConflict: 'user_id,client_id',
+        });
 
       if (settingsError) throw settingsError;
 
@@ -688,7 +695,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
             table_name: 'daily_checkin_goals',
             record_id: oldGoal.id,
             action: 'delete',
-            old_data: oldGoal as any,
+            old_data: oldGoal,
             performed_by: (await supabase.auth.getUser()).data.user?.id,
             client_id: clientId,
             user_id: member.id,
@@ -717,7 +724,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
               sort_order: goal.sort_order,
               parent_goal_id: goal.parent_goal_id ?? null,
               parent_std_metric: goal.parent_std_metric ?? null
-            } as any)
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Insert"])
             .select('id');
           if (insErr) throw insErr;
           if (!ins || ins.length === 0) throw new Error(`Sem permissão para criar a meta "${goal.goal_name}".`);
@@ -733,7 +740,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
               sort_order: goal.sort_order,
               parent_goal_id: goal.parent_goal_id ?? null,
               parent_std_metric: goal.parent_std_metric ?? null
-            } as any)
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Update"])
             .eq('id', goal.id)
             .select('id');
           if (updErr) throw updErr;
@@ -759,7 +766,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
           .maybeSingle();
 
         if (openLog) {
-          const logUpdate: Record<string, any> = {
+          const logUpdate: Database["public"]["Tables"]["daily_checkin_logs"]["Update"] = {
             manager_direction: direction || null,
             manager_question: question || null,
           };
@@ -784,7 +791,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
             daily_revenue_target: 'daily_revenue_target' in logUpdate ? logUpdate.daily_revenue_target : before.daily_revenue_target,
           };
 
-          await supabase.from('daily_checkin_logs').update(logUpdate as any).eq('id', openLog.id);
+          await supabase.from('daily_checkin_logs').update(logUpdate).eq('id', openLog.id);
 
           await notifyCheckinOwner({
             ownerId: member.id,
@@ -1189,7 +1196,7 @@ function ClientSettingsForm({ member, clientId, clientName, initialSettings, onS
                 </div>
 
                 {effectiveGoals.custom_goals.length > 0 && (() => {
-                  const all = effectiveGoals.custom_goals as any[];
+                  const all = effectiveGoals.custom_goals;
                   const childrenOf = (id: string) => all.filter((g) => g.parent_goal_id === id);
                   const topLevel = all.filter((g) => !g.parent_goal_id);
                   return (
@@ -1271,7 +1278,7 @@ export function TeamCheckinSettingsV2({ teamMembers, allClients }: TeamCheckinSe
         const { data } = await supabase
           .from('daily_checkin_settings')
           .select('user_id, client_id')
-          .eq('checkin_enabled', true as any);
+          .eq('checkin_enabled', 'true');
 
         if (data) {
           const counts = new Map<string, number>();

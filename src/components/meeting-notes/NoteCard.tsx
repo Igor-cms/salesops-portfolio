@@ -1,14 +1,13 @@
-// @ts-nocheck
 import { useState } from 'react';
-import { Check, X, Trash2, Phone, FileText, Video, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
+import { Check, X, Trash2, Phone, FileText, Video, CheckCircle2, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { MeetingNote, MeetingActionItem } from '@/hooks/useMeetingNotes';
+import type { MeetingNote, MeetingActionItem, MeetingNoteSource } from '@/hooks/useMeetingNotes';
 
-const SOURCE_META: Record<string, { label: string; icon: any }> = {
+const SOURCE_META: Record<MeetingNoteSource, { label: string; icon: LucideIcon }> = {
   google_meet: { label: 'Google Meet', icon: Video },
   manual_note: { label: 'Anotação', icon: FileText },
   phone_call: { label: 'Telefone', icon: Phone },

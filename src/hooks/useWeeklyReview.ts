@@ -515,7 +515,10 @@ async function loadWeeklyReview(today: ISODate): Promise<WeeklyReviewData> {
     activityPerDay.set(a.client_id, rec);
   }
   const meetingPerDay = new Map<string, Record<ISODate, number>>(); // client:user
-  const meetingById = new Map<string, (typeof meetingsRows)[number]>();
+  const meetingById = new Map<
+    string,
+    Pick<(typeof meetingsRows)[number], 'id' | 'performer_user_id' | 'scheduled_by_user_id'>
+  >();
   for (const m of meetingsRows) {
     meetingById.set(m.id, m);
     const sdr = m.performer_user_id ?? m.scheduled_by_user_id;
@@ -617,7 +620,7 @@ async function loadWeeklyReview(today: ISODate): Promise<WeeklyReviewData> {
       .from('meetings')
       .select('id, client_id, performer_user_id, scheduled_by_user_id, created_at, scheduled_at, status')
       .in('id', missingOrigin);
-    for (const m of extra ?? []) meetingById.set(m.id, m as any);
+    for (const m of extra ?? []) meetingById.set(m.id, m);
   }
 
   // --- contas -----------------------------------------------------------------

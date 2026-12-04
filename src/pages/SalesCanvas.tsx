@@ -80,7 +80,7 @@ export default function SalesCanvas() {
         .from('sales_model_canvas')
         .select('*')
         .eq('client_id', clientId)
-        .eq('is_active', true as any);
+        .eq('is_active', true);
 
       if (canvasError) throw canvasError;
       setCanvases(canvasData || []);

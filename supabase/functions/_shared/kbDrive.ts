@@ -7,6 +7,8 @@
 //
 // Mesma mecânica de drive-documents-push, com a tabela trocada — a KB é outra
 // conta Google, com credencial própria.
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID');
 const GOOGLE_CLIENT_SECRET = Deno.env.get('GOOGLE_CLIENT_SECRET');
 
@@ -17,12 +19,32 @@ export const corsHeaders = {
 
 export const PASTA_KB = Deno.env.get('DRIVE_KB_FOLDER_ID') ?? '';
 
-// O cliente vem tipado de formas diferentes em cada função (os genéricos do
-// supabase-js mudam conforme o schema inferido), e amarrar o helper a um deles
-// só produziria erro de tipo sem ganhar segurança nenhuma. Mesmo tratamento
-// que drive-meeting-sync já dá.
-// deno-lint-ignore no-explicit-any
-export type Supa = any;
+// O helper valida o formato dos dados de credencial antes de acessar tokens.
+export type Supa = SupabaseClient;
+
+interface GoogleAuth {
+  access_token: string | null;
+  refresh_token: string | null;
+  expires_at: string | null;
+}
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGoogleAuth(value: unknown): value is GoogleAuth {
+  return isRecord(value)
+    && (typeof value.access_token === 'string' || value.access_token === null)
+    && (typeof value.refresh_token === 'string' || value.refresh_token === null)
+    && (typeof value.expires_at === 'string' || value.expires_at === null);
+}
 
 /**
  * Access token válido, renovando pelo refresh quando faltar menos de um minuto.
@@ -31,8 +53,9 @@ export type Supa = any;
  * erro: quem chama decide o que responder.
  */
 export async function tokenKb(supabase: Supa): Promise<string | null> {
-  const { data: auth } = await supabase
+  const { data } = await supabase
     .from('kb_drive_auth').select('*').eq('id', true).maybeSingle();
+  const auth = isGoogleAuth(data) ? data : null;
 
   if (!auth?.refresh_token) return null;
 
@@ -49,19 +72,20 @@ export async function tokenKb(supabase: Supa): Promise<string | null> {
       grant_type: 'refresh_token',
     }),
   });
-  const data = await res.json();
+  const tokenData = await res.json() as GoogleTokenResponse;
   if (!res.ok) {
     // invalid_grant quase sempre significa uma destas: o acesso foi revogado na
     // conta do Google, ou a tela de consentimento do projeto está em "Testing",
     // onde o refresh token expira em 7 dias.
-    throw new Error(`Renovação do token falhou: ${data.error_description || data.error}`);
+    throw new Error(`Renovação do token falhou: ${tokenData.error_description || tokenData.error}`);
   }
 
-  const expiresAt = new Date(Date.now() + (data.expires_in ?? 3600) * 1000).toISOString();
+  if (!tokenData.access_token) throw new Error('Renovação do token não retornou access_token');
+  const expiresAt = new Date(Date.now() + (tokenData.expires_in ?? 3600) * 1000).toISOString();
   await supabase.from('kb_drive_auth')
-    .update({ access_token: data.access_token, expires_at: expiresAt })
+    .update({ access_token: tokenData.access_token, expires_at: expiresAt })
     .eq('id', true);
-  return data.access_token;
+  return tokenData.access_token;
 }
 
 export async function driveFetch(token: string, url: string, init: RequestInit = {}) {
@@ -117,9 +141,24 @@ export async function listarPasta(
     url.searchParams.set('supportsAllDrives', 'true');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
 
-    const pagina = await (await driveFetch(token, url.toString())).json();
-    itens.push(...(pagina.files ?? []));
-    pageToken = pagina.nextPageToken;
+    const pagina: unknown = await (await driveFetch(token, url.toString())).json();
+    const files = isRecord(pagina) && Array.isArray(pagina.files) ? pagina.files : [];
+    for (const file of files) {
+      if (!isRecord(file) || typeof file.id !== 'string' || typeof file.name !== 'string' || typeof file.mimeType !== 'string') {
+        continue;
+      }
+      itens.push({
+        id: file.id,
+        name: file.name,
+        mimeType: file.mimeType,
+        ...(typeof file.size === 'string' ? { size: file.size } : {}),
+        ...(typeof file.modifiedTime === 'string' ? { modifiedTime: file.modifiedTime } : {}),
+        ...(typeof file.webViewLink === 'string' ? { webViewLink: file.webViewLink } : {}),
+      });
+    }
+    pageToken = isRecord(pagina) && typeof pagina.nextPageToken === 'string'
+      ? pagina.nextPageToken
+      : undefined;
   } while (pageToken);
 
   return itens;
@@ -146,13 +185,18 @@ export async function pastaFilha(
   url.searchParams.set('includeItemsFromAllDrives', 'true');
   url.searchParams.set('supportsAllDrives', 'true');
 
-  const achou = await (await driveFetch(token, url.toString())).json();
-  if (achou.files?.length) return achou.files[0].id;
+  const achou: unknown = await (await driveFetch(token, url.toString())).json();
+  const files = isRecord(achou) && Array.isArray(achou.files) ? achou.files : [];
+  const existing = files.find((file) => isRecord(file) && typeof file.id === 'string');
+  if (isRecord(existing) && typeof existing.id === 'string') return existing.id;
 
-  const criada = await (await driveFetch(token, 'https://www.googleapis.com/drive/v3/files', {
+  const criada: unknown = await (await driveFetch(token, 'https://www.googleapis.com/drive/v3/files', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: nome, mimeType: MIME_PASTA, parents: [paiId] }),
   })).json();
+  if (!isRecord(criada) || typeof criada.id !== 'string') {
+    throw new Error('Google Drive não retornou o id da pasta criada');
+  }
   return criada.id;
 }

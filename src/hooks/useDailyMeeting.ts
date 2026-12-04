@@ -453,12 +453,12 @@ async function loadDailyMeeting(date: ISODate, mode: MeetingMode): Promise<Daily
       .is('resolved_at', null)
       .order('opened_at')
       .then((r) => r.data ?? []),
-    (supabase as any)
+    supabase
       .from('support_tickets')
       .select('id, client_id, title, problem, status, priority, assigned_to, deal_pipedrive_id')
       .in('client_id', clientIds)
       .in('status', ['open', 'in_progress', 'waiting_client'])
-      .then((r: any) => r.data ?? []),
+      .then((r) => r.data ?? []),
     supabase
       .from('one_on_one_requests')
       .select('id, user_id, client_id, status_color')
@@ -787,7 +787,7 @@ async function loadDailyMeeting(date: ISODate, mode: MeetingMode): Promise<Daily
       }));
 
     // Tickets de suporte atribuídos a esta pessoa nesta conta (abertos).
-    const personTickets: SupportTicketVM[] = (supportTickets as any[])
+    const personTickets: SupportTicketVM[] = supportTickets
       .filter((t) => t.assigned_to === pair.user_id && t.client_id === pair.client_id)
       .map((t) => ({
         id: t.id,

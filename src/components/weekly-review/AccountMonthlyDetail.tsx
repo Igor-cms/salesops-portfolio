@@ -23,7 +23,7 @@ function monthAnchorIso(monthDate: Date): string {
 }
 
 export function AccountMonthlyDetail({ clientId, clientName, monthDate, onBack }: Props) {
-  const anchor = monthAnchorIso(monthDate) as any;
+  const anchor = monthAnchorIso(monthDate);
   // scope 'monthly': receita por mês do ano, check-outs por semana do mês e
   // gráfico de leads por semana — a mesma conta, agregada para o fechamento.
   const { data, isLoading } = useWeeklyAccountReview(clientId, anchor, 'monthly');

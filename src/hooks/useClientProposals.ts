@@ -36,7 +36,7 @@ export function useOffers(clientId: string | null | undefined) {
     queryKey: key,
     enabled: !!clientId,
     queryFn: async (): Promise<ClientOffer[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_offers')
         .select('id, client_id, catalog_item_id, title, description, terms, valid_until, status, sort_order')
         .eq('client_id', clientId as string)
@@ -51,7 +51,7 @@ export function useOffers(clientId: string | null | undefined) {
 
   const upsert = useMutation({
     mutationFn: async (offer: Partial<ClientOffer> & { title: string }) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('client_offers')
         .upsert({ ...offer, client_id: clientId, updated_at: new Date().toISOString() });
       if (error) throw error;
@@ -61,7 +61,7 @@ export function useOffers(clientId: string | null | undefined) {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any).from('client_offers').delete().eq('id', id);
+      const { error } = await supabase.from('client_offers').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -78,7 +78,7 @@ export function useAgreements(clientId: string | null | undefined) {
     queryKey: key,
     enabled: !!clientId,
     queryFn: async (): Promise<ImprovementAgreement[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('improvement_agreements')
         .select('id, client_id, title, target_metric, baseline_value, goal_value, unit, due_date, owner, status, progress_notes, sort_order')
         .eq('client_id', clientId as string)
@@ -93,7 +93,7 @@ export function useAgreements(clientId: string | null | undefined) {
 
   const upsert = useMutation({
     mutationFn: async (agreement: Partial<ImprovementAgreement> & { title: string }) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('improvement_agreements')
         .upsert({ ...agreement, client_id: clientId, updated_at: new Date().toISOString() });
       if (error) throw error;
@@ -103,7 +103,7 @@ export function useAgreements(clientId: string | null | undefined) {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any).from('improvement_agreements').delete().eq('id', id);
+      const { error } = await supabase.from('improvement_agreements').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,

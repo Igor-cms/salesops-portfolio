@@ -50,7 +50,7 @@ export function CopilotDealSearch({
     enabled: !!clientId && debounced.length >= 2,
     queryFn: async (): Promise<DealSearchResult[]> => {
       const like = `%${debounced.replace(/[%_]/g, '')}%`;
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_deals')
         .select(DEAL_COLS)
         .eq('client_id', clientId)
@@ -60,7 +60,7 @@ export function CopilotDealSearch({
         .order('pipedrive_update_time', { ascending: false })
         .limit(20);
       if (error) throw error;
-      return (data || []) as DealSearchResult[];
+      return data ?? [];
     },
   });
 

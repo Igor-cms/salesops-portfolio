@@ -22,7 +22,7 @@ export function useCopilotPrompts(clientId: string | null) {
   const query = useQuery({
     queryKey: ['copilot-prompts', clientId],
     queryFn: async (): Promise<CopilotPrompt[]> => {
-      let q = (supabase as any)
+      let q = supabase
         .from('copilot_prompts')
         .select('id, prompt_key, client_id, version, content, notes, is_active, created_at')
         .order('version', { ascending: false });
@@ -48,13 +48,13 @@ export function useCopilotPrompts(clientId: string | null) {
       const nextVersion = all.length ? Math.max(...all.map(p => p.version)) + 1 : 1;
 
       if (current) {
-        const { error: deactivateError } = await (supabase as any)
+        const { error: deactivateError } = await supabase
           .from('copilot_prompts')
           .update({ is_active: false })
           .eq('id', current.id);
         if (deactivateError) throw deactivateError;
       }
-      const { error } = await (supabase as any).from('copilot_prompts').insert({
+      const { error } = await supabase.from('copilot_prompts').insert({
         prompt_key: input.promptKey,
         client_id: input.scopeClientId,
         version: nextVersion,
@@ -71,7 +71,7 @@ export function useCopilotPrompts(clientId: string | null) {
   // Remove o override da conta (volta a valer o global)
   const removeOverride = useMutation({
     mutationFn: async (input: { promptKey: string; scopeClientId: string }) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('copilot_prompts')
         .update({ is_active: false })
         .eq('prompt_key', input.promptKey)

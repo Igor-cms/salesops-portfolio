@@ -36,6 +36,20 @@ interface MeetingSlot {
 }
 type MeetingLinksConfig = Record<MeetingSlotKey, MeetingSlot>;
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+    && error.message
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 const DEFAULT_MEETING_LINKS: MeetingLinksConfig = {
   checkin: { label: 'Check-in', link: 'https://meet.google.com/cxg-csqf-oaa', startHour: 7, startMinute: 15, days: [1, 2, 3, 4, 5] },
   checkout: { label: 'Check-out', link: 'https://meet.google.com/ten-asaq-swx', startHour: 12, startMinute: 45, days: [1, 2, 3, 4] },
@@ -138,7 +152,7 @@ export default function Settings() {
     const load = async () => {
       setIsLoadingMeetingLinks(true);
       try {
-        const { data, error } = await (supabase as any)
+        const { data, error } = await supabase
           .from('app_settings')
           .select('value')
           .eq('key', 'meeting_links')
@@ -194,7 +208,7 @@ export default function Settings() {
 
     setIsSavingMeetingLinks(true);
     try {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('app_settings')
         .upsert({ key: 'meeting_links', value: next, updated_at: new Date().toISOString() }, { onConflict: 'key' });
       if (error) throw error;
@@ -204,11 +218,11 @@ export default function Settings() {
         title: 'Horários atualizados',
         description: 'Os horários dos links de reunião foram salvos.',
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error saving meeting_links:', err);
       toast({
         title: 'Erro',
-        description: err.message || 'Falha ao salvar horários',
+        description: getErrorMessage(err, 'Falha ao salvar horários'),
         variant: 'destructive',
       });
     } finally {
@@ -251,10 +265,10 @@ export default function Settings() {
         title: 'Settings Saved',
         description: 'Your profile has been updated.',
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error.message || 'Failed to save settings',
+        description: getErrorMessage(error, 'Failed to save settings'),
         variant: 'destructive',
       });
     } finally {
@@ -281,11 +295,11 @@ export default function Settings() {
 
       // Redirect to Google OAuth
       window.location.href = data.auth_url;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error initiating OAuth:', err);
       toast({
         title: 'Connection Failed',
-        description: err.message || 'Failed to start Google authorization',
+        description: getErrorMessage(err, 'Failed to start Google authorization'),
         variant: 'destructive',
       });
       setIsConnecting(false);
@@ -309,11 +323,11 @@ export default function Settings() {
         title: 'Calendar Disconnected',
         description: 'Your Google Calendar has been disconnected.',
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error disconnecting calendar:', err);
       toast({
         title: 'Error',
-        description: err.message || 'Failed to disconnect calendar',
+        description: getErrorMessage(err, 'Failed to disconnect calendar'),
         variant: 'destructive',
       });
     } finally {
@@ -339,10 +353,10 @@ export default function Settings() {
           ? `Os convites de reunião serão enviados para ${calendarEmail.trim()}`
           : 'Os convites serão enviados para seu email de login',
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao salvar email de calendário',
+        description: getErrorMessage(error, 'Falha ao salvar email de calendário'),
         variant: 'destructive',
       });
     } finally {

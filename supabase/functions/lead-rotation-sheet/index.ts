@@ -39,6 +39,7 @@
 // respondeu numa dada chamada.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // Credencial dedicada a planilhas (autorizada em lead-rotation-oauth).
 const SHEETS_CLIENT_ID = Deno.env.get('SHEETS_CLIENT_ID');
@@ -93,7 +94,31 @@ interface Credencial {
   tabela: 'sheets_sync_auth' | 'drive_sync_auth';
   clientId: string;
   clientSecret: string;
-  auth: Record<string, any>;
+  auth: GoogleAuth;
+}
+
+interface GoogleAuth {
+  access_token: string | null;
+  refresh_token: string | null;
+  expires_at: string | null;
+}
+
+interface GoogleTokenResponse {
+  access_token: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGoogleAuth(value: unknown): value is GoogleAuth {
+  return isRecord(value)
+    && (typeof value.access_token === 'string' || value.access_token === null)
+    && (typeof value.refresh_token === 'string' || value.refresh_token === null)
+    && (typeof value.expires_at === 'string' || value.expires_at === null);
 }
 
 /**
@@ -102,11 +127,11 @@ interface Credencial {
  * fica como rede de segurança para a leitura não parar entre o deploy e a
  * autorização — assim que alguém autorizar a nova, ela assume sozinha.
  */
-async function escolherCredencial(supabase: any): Promise<Credencial> {
+async function escolherCredencial(supabase: SupabaseClient): Promise<Credencial> {
   if (SHEETS_CLIENT_ID && SHEETS_CLIENT_SECRET) {
     const { data } = await supabase
       .from('sheets_sync_auth').select('*').eq('id', true).maybeSingle();
-    if (data?.refresh_token) {
+    if (isGoogleAuth(data) && data.refresh_token) {
       return {
         tabela: 'sheets_sync_auth',
         clientId: SHEETS_CLIENT_ID,
@@ -118,7 +143,7 @@ async function escolherCredencial(supabase: any): Promise<Credencial> {
   if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
     const { data } = await supabase
       .from('drive_sync_auth').select('*').eq('id', true).maybeSingle();
-    if (data?.refresh_token) {
+    if (isGoogleAuth(data) && data.refresh_token) {
       return {
         tabela: 'drive_sync_auth',
         clientId: GOOGLE_CLIENT_ID,
@@ -133,8 +158,9 @@ async function escolherCredencial(supabase: any): Promise<Credencial> {
 }
 
 /** Access token válido, renovando pelo refresh quando faltar menos de um minuto. */
-async function tokenValido(supabase: any, cred: Credencial): Promise<string> {
+async function tokenValido(supabase: SupabaseClient, cred: Credencial): Promise<string> {
   const { auth } = cred;
+  if (!auth.refresh_token) throw new Error('Credencial sem refresh token');
   const expira = auth.expires_at ? new Date(auth.expires_at).getTime() : 0;
   if (auth.access_token && expira > Date.now() + 60_000) return auth.access_token;
 
@@ -148,7 +174,7 @@ async function tokenValido(supabase: any, cred: Credencial): Promise<string> {
       grant_type: 'refresh_token',
     }),
   });
-  const data = await res.json();
+  const data = await res.json() as GoogleTokenResponse;
   if (!res.ok) {
     // invalid_grant quase sempre significa uma destas: o acesso foi revogado na
     // conta do Google, ou a tela de consentimento do projeto está em "Testing",
@@ -156,6 +182,7 @@ async function tokenValido(supabase: any, cred: Credencial): Promise<string> {
     throw new Error(`Renovação do token falhou: ${data.error_description || data.error}`);
   }
 
+  if (!data.access_token) throw new Error('Renovação do token não retornou access_token');
   const expiresAt = new Date(Date.now() + (data.expires_in ?? 3600) * 1000).toISOString();
   await supabase.from(cred.tabela)
     .update({ access_token: data.access_token, expires_at: expiresAt })
@@ -165,10 +192,15 @@ async function tokenValido(supabase: any, cred: Credencial): Promise<string> {
 
 // --- Rota 1: Sheets API ----------------------------------------------------
 
-async function sheetsFetch(token: string, url: string) {
+async function sheetsFetch(token: string, url: string): Promise<unknown> {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data?.error?.message || res.statusText);
+  const data: unknown = await res.json();
+  if (!res.ok) {
+    const message = isRecord(data) && isRecord(data.error) && typeof data.error.message === 'string'
+      ? data.error.message
+      : res.statusText;
+    throw new Error(message);
+  }
   return data;
 }
 
@@ -178,16 +210,24 @@ async function lerViaSheetsApi(token: string): Promise<{ aba: string; linhas: st
     token,
     `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?fields=sheets(properties(sheetId,title))`,
   );
-  const alvo = (meta.sheets ?? []).find((s: any) => s.properties?.sheetId === SHEET_GID);
-  if (!alvo) throw new Error(`Aba gid=${SHEET_GID} não encontrada.`);
-  const aba = alvo.properties.title as string;
+  const sheets = isRecord(meta) && Array.isArray(meta.sheets) ? meta.sheets : [];
+  const alvo = sheets.find((sheet) =>
+    isRecord(sheet) && isRecord(sheet.properties) && sheet.properties.sheetId === SHEET_GID);
+  if (!isRecord(alvo) || !isRecord(alvo.properties) || typeof alvo.properties.title !== 'string') {
+    throw new Error(`Aba gid=${SHEET_GID} não encontrada.`);
+  }
+  const aba = alvo.properties.title;
 
   const valores = await sheetsFetch(
     token,
     `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/` +
       `${encodeURIComponent(`${aba}!A1:Z`)}?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE`,
   );
-  return { aba, linhas: valores.values ?? [] };
+  const rows = isRecord(valores) && Array.isArray(valores.values) ? valores.values : [];
+  const linhas = rows
+    .filter((row): row is unknown[] => Array.isArray(row))
+    .map((row) => row.map((cell) => String(cell ?? '')));
+  return { aba, linhas };
 }
 
 // --- Rota 2: export CSV ----------------------------------------------------

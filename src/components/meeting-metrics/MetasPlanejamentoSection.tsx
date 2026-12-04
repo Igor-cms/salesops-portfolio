@@ -42,22 +42,22 @@ export function MetasPlanejamentoSection({ clientId, clientName, currency, year,
     queryKey: ['metas-planejamento', clientId, year, month],
     queryFn: async () => {
       const [planningRes, teamRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('monthly_planning')
           .select('id, revenue_target, aov_target, main_objective, what_worked, what_didnt_work, lessons_learned')
           .eq('client_id', clientId)
           .eq('year', Number(year))
           .eq('month', Number(month))
           .maybeSingle(),
-        (supabase as any)
+        supabase
           .from('client_user_assignments')
           .select('user_id, profiles:user_id (id, full_name, email)')
           .eq('client_id', clientId),
       ]);
       const teamMembers = (teamRes.data || [])
-        .map((r: any) => r.profiles)
+        .map((r) => r.profiles)
         .filter(Boolean)
-        .map((p: any) => ({ id: p.id, full_name: p.full_name || p.email, email: p.email }));
+        .map((p) => ({ id: p.id, full_name: p.full_name || p.email, email: p.email }));
       return { planning: planningRes.data ?? null, teamMembers };
     },
   });
@@ -73,7 +73,7 @@ export function MetasPlanejamentoSection({ clientId, clientName, currency, year,
   const createPlanning = async () => {
     setCreating(true);
     try {
-      const { error } = await (supabase as any).from('monthly_planning').upsert(
+      const { error } = await supabase.from('monthly_planning').upsert(
         { client_id: clientId, year: Number(year), month: Number(month) },
         { onConflict: 'client_id,year,month' },
       );
@@ -92,7 +92,7 @@ export function MetasPlanejamentoSection({ clientId, clientName, currency, year,
     if (!data?.planning) return;
     setSaving(true);
     try {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('monthly_planning')
         .update({
           main_objective: objective.trim() || null,

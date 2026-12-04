@@ -125,7 +125,7 @@ ${clientName ? `I have context for **${clientName}**. ` : ''}What would you like
     abortControllerRef.current = controller;
 
     try {
-      let contextData: any = {};
+      let contextData: Record<string, unknown> = {};
       const activeClientId = selectedClient?.id;
 
       if (activeClientId) {
@@ -198,8 +198,8 @@ ${clientName ? `I have context for **${clientName}**. ` : ''}What would you like
       };
 
       setMessages(prev => [...prev, assistantMessage]);
-    } catch (error: any) {
-      if (error.name === 'AbortError') {
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'AbortError') {
         // User cancelled – no error message needed
         return;
       }

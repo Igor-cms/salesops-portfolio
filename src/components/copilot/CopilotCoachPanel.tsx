@@ -29,6 +29,48 @@ interface ChatMessage {
   proposals?: CoachProposal[];
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isNullableString(value: unknown): boolean {
+  return value === null || typeof value === 'string';
+}
+
+function isCoachProposal(value: unknown): value is CoachProposal {
+  const proposal = asRecord(value);
+  if (
+    !proposal ||
+    (proposal.kind !== 'propose_deal_update' &&
+      proposal.kind !== 'propose_activity' &&
+      proposal.kind !== 'propose_note') ||
+    !asRecord(proposal.input) ||
+    typeof proposal.deal_pipedrive_id !== 'string' ||
+    (typeof proposal.deal_uuid !== 'string' && proposal.deal_uuid !== null) ||
+    !isNullableString(proposal.deal_title) ||
+    !isNullableString(proposal.org_name) ||
+    !isNullableString(proposal.proposed_stage_name)
+  ) {
+    return false;
+  }
+
+  if (proposal.current === null) return true;
+  const current = asRecord(proposal.current);
+  return !!current &&
+    isOptionalString(current.stage_id) &&
+    isOptionalString(current.stage_name) &&
+    isOptionalString(current.currency) &&
+    isOptionalString(current.expected_close_date) &&
+    isOptionalString(current.title) &&
+    (current.amount === undefined || current.amount === null || typeof current.amount === 'number');
+}
+
 const TOOL_LABELS: Record<string, string> = {
   account_metrics: 'métricas da conta',
   list_deals: 'deals',
@@ -66,8 +108,10 @@ export function CopilotCoachPanel({ clientId, clientName }: { clientId: string; 
       setMessages(stored.map(m => ({
         role: m.role,
         content: m.content,
-        tools_used: m.tools_used ?? [],
-        proposals: (m.proposals ?? []) as CoachProposal[],
+        tools_used: Array.isArray(m.tools_used)
+          ? m.tools_used.filter((tool): tool is string => typeof tool === 'string')
+          : [],
+        proposals: Array.isArray(m.proposals) ? m.proposals.filter(isCoachProposal) : [],
       })));
       setThreadId(id);
       setShowHistory(false);
@@ -114,15 +158,31 @@ export function CopilotCoachPanel({ clientId, clientName }: { clientId: string; 
       if (error) {
         let message = error.message;
         try {
-          const body = await (error as any).context?.json?.();
-          if (body?.error) message = body.error;
+          const context = (error as unknown as { context?: unknown }).context;
+          if (context instanceof Response) {
+            const body: unknown = await context.json();
+            if (
+              typeof body === 'object' &&
+              body !== null &&
+              'error' in body &&
+              typeof body.error === 'string'
+            ) {
+              message = body.error;
+            }
+          }
         } catch { /* mantém padrão */ }
         throw new Error(message);
       }
-      if (data?.error) throw new Error(data.error);
-      const proposals: CoachProposal[] = Array.isArray(data.proposals) ? data.proposals : [];
-      const toolsUsed = Array.isArray(data.tools_used) ? data.tools_used : [];
-      const reply = String(data.reply || '');
+      const response = asRecord(data);
+      if (!response) throw new Error('Resposta inesperada do Coach');
+      if (typeof response.error === 'string') throw new Error(response.error);
+      const proposals: CoachProposal[] = Array.isArray(response.proposals)
+        ? response.proposals.filter(isCoachProposal)
+        : [];
+      const toolsUsed = Array.isArray(response.tools_used)
+        ? response.tools_used.filter((tool): tool is string => typeof tool === 'string')
+        : [];
+      const reply = String(response.reply || '');
       setMessages(prev => [...prev, { role: 'assistant', content: reply, tools_used: toolsUsed, proposals }]);
       if (tid) {
         await appendMessage(tid, { role: 'user', content: question, tools_used: [], proposals: [] });

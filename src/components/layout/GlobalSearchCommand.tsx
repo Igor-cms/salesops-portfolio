@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { useClient, ALL_CLIENTS_ID } from '@/contexts/ClientContext';
+import { useClient, ALL_CLIENTS_ID, type Client } from '@/contexts/ClientContext';
 import { supabase } from '@/integrations/supabase/client';
 import {
   CommandDialog,
@@ -180,7 +180,7 @@ export function GlobalSearchCommand() {
     navigate(href);
   }, [navigate]);
 
-  const handleSelectClient = useCallback((href: string, clientObj: any) => {
+  const handleSelectClient = useCallback((href: string, clientObj: Client) => {
     setOpen(false);
     setSelectedClient(clientObj);
     navigate(href);

@@ -12,6 +12,19 @@ import { X, Filter, SortAsc, SortDesc, Clock, Layers, CircleDot, Trophy, XCircle
 import { cn } from '@/lib/utils';
 
 export type DealStatusFilter = 'open' | 'won' | 'lost' | 'all';
+type DealSortBy = 'amount' | 'date' | 'stage' | 'name' | 'activity';
+
+const SORT_BY_VALUES: Record<DealSortBy, true> = {
+  amount: true,
+  date: true,
+  stage: true,
+  name: true,
+  activity: true,
+};
+
+function isDealSortBy(value: string): value is DealSortBy {
+  return Object.prototype.hasOwnProperty.call(SORT_BY_VALUES, value);
+}
 
 interface Stage {
   id: string;
@@ -33,8 +46,8 @@ interface PipelineFiltersProps {
   onStagesChange: (stages: string[]) => void;
   overdueFilter: boolean;
   onOverdueChange: (overdue: boolean) => void;
-  sortBy: 'amount' | 'date' | 'stage' | 'name' | 'activity';
-  onSortByChange: (sortBy: 'amount' | 'date' | 'stage' | 'name' | 'activity') => void;
+  sortBy: DealSortBy;
+  onSortByChange: (sortBy: DealSortBy) => void;
   sortOrder: 'asc' | 'desc';
   onSortOrderChange: (order: 'asc' | 'desc') => void;
   activeFiltersCount: number;
@@ -194,7 +207,7 @@ export function PipelineFilters({
           {/* Sort By */}
           <div className="flex items-center gap-2">
             <span className="text-sm text-foreground font-medium">Ordenar:</span>
-            <Select value={sortBy} onValueChange={(v) => onSortByChange(v as any)}>
+            <Select value={sortBy} onValueChange={(v) => { if (isDealSortBy(v)) onSortByChange(v); }}>
               <SelectTrigger className="w-[140px] bg-background border-border text-foreground font-medium">
                 <SelectValue placeholder="Ordenar por" />
               </SelectTrigger>

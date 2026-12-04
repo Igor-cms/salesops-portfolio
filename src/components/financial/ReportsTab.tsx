@@ -10,6 +10,7 @@ import { DFCReport } from './DFCReport';
 import { format, startOfMonth, endOfMonth, parseISO, subMonths } from 'date-fns';
 import { useCommissionTotal } from '@/hooks/useCommissionTotal';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
+import { getErrorMessage } from './financialDatabase';
 
 export interface FinancialData {
   // Income
@@ -286,10 +287,10 @@ export function ReportsTab() {
       const trendResults = await Promise.all(trendPromises);
       setTrendData(trendResults.filter((d): d is MonthlyTrendData => d !== null));
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao carregar dados',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

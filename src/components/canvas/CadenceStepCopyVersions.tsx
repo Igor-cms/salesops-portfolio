@@ -17,6 +17,8 @@ interface StepCopy {
   sort_order: number;
 }
 
+type StepCopyField = 'version_label' | 'subject' | 'copy_template';
+
 interface CadenceStepCopyVersionsProps {
   stepId: string;
   channel: string;
@@ -75,11 +77,17 @@ export function CadenceStepCopyVersions({ stepId, channel }: CadenceStepCopyVers
     }
   };
 
-  const handleUpdateVersion = async (id: string, field: string, value: string) => {
+  const handleUpdateVersion = async (id: string, field: StepCopyField, value: string) => {
     try {
+      const updatedAt = new Date().toISOString();
+      const updates = field === 'version_label'
+        ? { version_label: value, updated_at: updatedAt }
+        : field === 'subject'
+          ? { subject: value || null, updated_at: updatedAt }
+          : { copy_template: value || null, updated_at: updatedAt };
       const { error } = await supabase
         .from('canvas_cadence_step_copies')
-        .update({ [field]: value || null, updated_at: new Date().toISOString() } as any)
+        .update(updates)
         .eq('id', id);
 
       if (error) throw error;

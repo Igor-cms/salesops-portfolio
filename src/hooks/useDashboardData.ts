@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Client } from '@/contexts/ClientContext';
@@ -133,10 +132,16 @@ interface Priority {
   completed: boolean;
 }
 
+interface PlanningSummary {
+  revenue_target: number | null;
+  aov_target: number | null;
+  executive_summary: string | null;
+}
+
 export interface ClientDashboardData {
   client: Client;
   data: DashboardData | null;
-  planning: any;
+  planning: PlanningSummary | null;
   priorities: Priority[];
   todaySales: TodaySale[];
   todayMeetings: TodayMeetingRow[];
@@ -147,12 +152,41 @@ interface DashboardResult {
   salesReps: SalesRep[];
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toPriority(value: unknown, index: number): Priority {
+  if (typeof value === 'string') {
+    return { id: `priority-${index}`, text: value, completed: false };
+  }
+
+  if (isRecord(value)) {
+    const text = typeof value.text === 'string'
+      ? value.text
+      : typeof value.title === 'string'
+        ? value.title
+        : JSON.stringify(value) ?? String(value);
+    return {
+      id: typeof value.id === 'string' && value.id ? value.id : `priority-${index}`,
+      text,
+      completed: Boolean(value.completed),
+    };
+  }
+
+  return {
+    id: `priority-${index}`,
+    text: JSON.stringify(value) ?? String(value),
+    completed: false,
+  };
+}
+
 async function getUserClients(userId: string, isManager: boolean, isOwner: boolean): Promise<Client[]> {
   if (isManager || isOwner) {
     const { data } = await supabase
       .from('clients')
       .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .order('name');
     return data || [];
   } else {
@@ -168,7 +202,7 @@ async function getUserClients(userId: string, isManager: boolean, isOwner: boole
       .from('clients')
       .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
       .in('id', clientIds)
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .order('name');
     return data || [];
   }
@@ -372,17 +406,17 @@ async function fetchDashboardDataForClient(
 
     // Compute actuals from direct DB query (fast, no Edge Function blocking)
     const deals = pipedriveResult.data || [];
-    const revenueActual = deals.reduce((sum: number, d: any) => sum + (Number(d.amount) || 0), 0);
+    const revenueActual = deals.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
     const ordersActual = deals.length;
 
     const weekStartStr = format(weekStart, 'yyyy-MM-dd');
-    const weekDeals = deals.filter((d: any) => d.won_date >= weekStartStr && d.won_date <= today);
-    const weeklyRevenueActual = weekDeals.reduce((sum: number, d: any) => sum + (Number(d.amount) || 0), 0);
+    const weekDeals = deals.filter((d) => d.won_date >= weekStartStr && d.won_date <= today);
+    const weeklyRevenueActual = weekDeals.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
     const weeklyOrdersActual = weekDeals.length;
 
     // Daily cards must use the exact same rows as the "Vendas de Hoje" table.
     const todayDealsForActuals = todayWonDealsResult.data || [];
-    const dailyRevenueActual = todayDealsForActuals.reduce((sum: number, d: any) => sum + (Number(d.amount) || 0), 0);
+    const dailyRevenueActual = todayDealsForActuals.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
     const dailyOrdersActual = todayDealsForActuals.length;
 
     // Sync is now handled centrally by a pg_cron job calling pipedrive-fetch-won-deals
@@ -415,12 +449,8 @@ async function fetchDashboardDataForClient(
       : (checkinSettings?.override_daily_meetings || 0);
 
     // Process check-in priorities
-    const rawPriorities = checkinLogsResult.data?.priorities as any[] || [];
-    const priorities = rawPriorities.map((p: any, idx: number) => ({
-      id: p.id || `priority-${idx}`,
-      text: p.text || p.title || (typeof p === 'string' ? p : JSON.stringify(p)),
-      completed: p.completed || false,
-    }));
+    const rawPriorities = checkinLogsResult.data?.priorities;
+    const priorities = Array.isArray(rawPriorities) ? rawPriorities.map(toPriority) : [];
 
     // Process today's sales
     const todaySales: TodaySale[] = (todayWonDealsResult.data || []).map(d => ({
@@ -483,7 +513,7 @@ async function fetchDashboardData(
     supabase
       .from('profiles')
       .select('id, full_name')
-      .eq('is_approved', true as any)
+      .eq('is_approved', true)
       .order('full_name'),
     getUserClients(userId, isManager, isOwner)
   ]);

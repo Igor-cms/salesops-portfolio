@@ -24,6 +24,7 @@ import {
 } from "@/lib/checkinTeam";
 import { parseJsonField } from "@/lib/parseJsonField";
 import { isDevTaskEntry } from "@/lib/devSubtasks";
+import { parseCheckinJsonRecords } from "./checkinJson";
 
 const CHECKIN_ELIGIBLE_ROLES = CHECKIN_TEAM_ROLES as unknown as string[];
 
@@ -36,17 +37,17 @@ interface ResolvedSuggestion {
 // completion `status` (e.g. 'done'). Sales logs instead store numeric custom
 // goals ({ daily_target, achieved }) and use checkout_revenue_achieved.
 const isDeveloperLog = (log: CheckinLog): boolean => {
-  const goals = parseJsonField<any>(log.checkout_custom_goals_achieved);
-  return goals.length > 0 && goals.some(g => g && typeof g === 'object' && 'status' in g);
+  const goals = parseCheckinJsonRecords(log.checkout_custom_goals_achieved);
+  return goals.some((goal) => 'status' in goal);
 };
 
 // Sums numeric custom goals (e.g. "Mensagens enviadas", "Reuniões Feitas").
 // Developer task entries carry a `status` key and are skipped here. Negative
 // values are clamped to 0 to absorb bad data.
-const sumCustomGoals = (raw: any, field: 'daily_target' | 'achieved'): number =>
-  parseJsonField<any>(raw).reduce((sum, g) => {
-    if (!g || typeof g !== 'object' || 'status' in g) return sum;
-    return sum + Math.max(0, Number(g[field]) || 0);
+const sumCustomGoals = (raw: unknown, field: 'daily_target' | 'achieved'): number =>
+  parseCheckinJsonRecords(raw).reduce((sum, goal) => {
+    if ('status' in goal) return sum;
+    return sum + Math.max(0, Number(goal[field]) || 0);
   }, 0);
 
 // Activities for a single log: developers count completed tasks (achieved =
@@ -58,10 +59,11 @@ const getLogActivities = (log: CheckinLog): { target: number; achieved: number }
     // O array do dev carrega tarefas E métricas customizadas; só as tarefas
     // entram na conta, senão a métrica vira uma "tarefa" que nunca fecha e
     // derruba o percentual da pessoa.
-    const tasks = parseJsonField<any>(log.checkout_custom_goals_achieved).filter(isDevTaskEntry);
+    const tasks = parseCheckinJsonRecords(log.checkout_custom_goals_achieved)
+      .filter((task) => isDevTaskEntry(task));
     return {
       target: tasks.length,
-      achieved: tasks.filter(t => t?.status === 'done').length,
+      achieved: tasks.filter((task) => task.status === 'done').length,
     };
   }
   return {
@@ -91,8 +93,8 @@ interface CheckinLog {
   activities_scheduled_for_day: number | null;
   activities_done: number | null;
   expected_daily_revenue: number | null;
-  custom_goals_targets: any[] | null;
-  checkout_custom_goals_achieved: any[] | null;
+  custom_goals_targets: unknown[] | null;
+  checkout_custom_goals_achieved: unknown[] | null;
 }
 
 // A custom goal entry as stored in custom_goals_targets / checkout_custom_goals_achieved.
@@ -250,7 +252,7 @@ export function PerformanceDashboard({ clientId }: PerformanceDashboardProps) {
         const { data } = await supabase
           .from('profiles')
           .select('id, full_name, email, avatar_url')
-          .eq('is_approved', true as any)
+          .eq('is_approved', true)
           .eq('is_active', 'true')
           .in('id', eligibleIds);
         profileList = data || [];
@@ -904,7 +906,9 @@ export function PerformanceDashboard({ clientId }: PerformanceDashboardProps) {
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={selectedMetric} onValueChange={(v) => setSelectedMetric(v as any)}>
+              <Select value={selectedMetric} onValueChange={(value) => {
+                if (value === 'meetings' || value === 'activities') setSelectedMetric(value);
+              }}>
                 <SelectTrigger className="w-36">
                   <SelectValue />
                 </SelectTrigger>

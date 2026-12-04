@@ -6,9 +6,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { isNfLate, nfMonthsSince, type NfMonth } from '@/lib/nfMonths';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // contract_drafts ainda não está no types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
+
+interface ContractDraftNfFields {
+  contract_type: string | null;
+  data_inicio: string | null;
+  pj_data_abertura: string | null;
+}
 
 export function useMyNfPendencies(userId: string | undefined) {
   const [months, setMonths] = useState<NfMonth[]>([]);
@@ -23,7 +30,7 @@ export function useMyNfPendencies(userId: string | undefined) {
 
     const [draftRes, profileRes, docsRes] = await Promise.all([
       db
-        .from('contract_drafts')
+        .from<ContractDraftNfFields>('contract_drafts')
         .select('contract_type, data_inicio, pj_data_abertura')
         .eq('profile_id', userId)
         .maybeSingle(),
@@ -48,8 +55,8 @@ export function useMyNfPendencies(userId: string | undefined) {
 
     const entregues = new Set(
       (docsRes.data ?? [])
-        .filter((d: { reference_month: string | null }) => d.reference_month)
-        .map((d: { reference_month: string }) => String(d.reference_month).slice(0, 7)),
+        .filter((d) => d.reference_month)
+        .map((d) => String(d.reference_month).slice(0, 7)),
     );
 
     // PJ aberto depois da entrada encurta a cobrança: sem CNPJ não havia como

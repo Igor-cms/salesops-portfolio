@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Settings, Clock, MessageSquare, HelpCircle, Target, Plus, Trash2, GripVertical, Link } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { PIPEDRIVE_ACTIVITY_TYPES, PIPEDRIVE_METRIC_TYPES } from "@/hooks/useActivitiesStatus";
 
@@ -137,7 +137,7 @@ export function CheckinSettingsManager({
       .select('*')
       .eq('user_id', userId)
       .eq('client_id', clientId)
-      .eq('is_active', true as any)
+      .eq('is_active', true)
       .is('deleted_at', null)
       .order('sort_order', { ascending: true });
 
@@ -166,7 +166,7 @@ export function CheckinSettingsManager({
     ]);
   };
 
-  const handleUpdateQuestion = (index: number, field: keyof ManagerQuestion, value: any) => {
+  const handleUpdateQuestion = (index: number, field: keyof ManagerQuestion, value: string | boolean) => {
     const updated = [...questions];
     updated[index] = { ...updated[index], [field]: value };
     setQuestions(updated);
@@ -195,7 +195,7 @@ export function CheckinSettingsManager({
     ]);
   };
 
-  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: any) => {
+  const handleUpdateGoal = (index: number, field: keyof CustomGoal, value: string | number | boolean | null) => {
     const updated = [...customGoals];
     updated[index] = { ...updated[index], [field]: value };
     
@@ -240,7 +240,7 @@ export function CheckinSettingsManager({
           checkout_time: checkoutTime + ':00',
           timezone,
           manager_direction: direction || null,
-          manager_questions: validQuestions as unknown as any,
+          manager_questions: validQuestions as unknown as Database["public"]["Tables"]["daily_checkin_settings"]["Update"]["manager_questions"],
           // Keep old field for backwards compatibility
           manager_question: validQuestions.length > 0 ? validQuestions[0].question : null,
         }, { onConflict: 'user_id,client_id' });
@@ -267,7 +267,7 @@ export function CheckinSettingsManager({
             table_name: 'daily_checkin_goals',
             record_id: oldGoal.id,
             action: 'delete',
-            old_data: oldGoal as any,
+            old_data: oldGoal,
             performed_by: currentUser,
             client_id: clientId,
             user_id: userId,
@@ -295,7 +295,7 @@ export function CheckinSettingsManager({
               is_pipedrive_linked: String(goal.is_pipedrive_linked),
               pipedrive_metric_type: goal.pipedrive_metric_type,
               pipedrive_activity_types: goal.pipedrive_activity_types?.join(',') || null,
-            } as any);
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Insert"]);
           if (error) throw error;
         } else {
           // Update existing goal
@@ -311,7 +311,7 @@ export function CheckinSettingsManager({
               is_pipedrive_linked: String(goal.is_pipedrive_linked),
               pipedrive_metric_type: goal.pipedrive_metric_type,
               pipedrive_activity_types: goal.pipedrive_activity_types?.join(',') || null,
-            } as any)
+            } as unknown as Database["public"]["Tables"]["daily_checkin_goals"]["Update"])
             .eq('id', goal.id);
           if (error) throw error;
         }

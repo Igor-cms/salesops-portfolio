@@ -7,11 +7,10 @@
 // O futuro agente ("Converse com o CRM") deve registrar cada prompt seu com
 // uma prompt_key própria e usar estas mesmas funções.
 
-// deno-lint-ignore no-explicit-any
-type AnyClient = any;
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 export async function getPromptTemplate(
-  supabase: AnyClient,
+  supabase: SupabaseClient,
   promptKey: string,
   clientId: string | null,
   fallback: string,

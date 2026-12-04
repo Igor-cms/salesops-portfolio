@@ -16,9 +16,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 
-// types.ts é gerado e ainda não conhece drive_notes_unmatched.
-const db = supabase as unknown as { from: (table: string) => any };
-
+// This newer table uses a narrow local boundary and validated query rows.
 interface NotaNaoAssociada {
   drive_file_id: string;
   file_name: string;
@@ -26,6 +24,46 @@ interface NotaNaoAssociada {
   occurred_at: string | null;
   drive_email: string | null;
   web_view_link: string | null;
+}
+
+interface DriveNotesResult {
+  data: unknown;
+  error: unknown;
+}
+
+interface DriveNotesReadQuery extends PromiseLike<DriveNotesResult> {
+  is(column: 'dismissed_at', value: null): DriveNotesReadQuery;
+  order(column: 'occurred_at', options: { ascending: boolean }): DriveNotesReadQuery;
+  limit(count: number): DriveNotesReadQuery;
+}
+
+interface DriveNotesWriteQuery extends PromiseLike<DriveNotesResult> {
+  eq(column: 'drive_file_id', value: string): DriveNotesWriteQuery;
+}
+
+interface DriveNotesTable {
+  select(columns: string): DriveNotesReadQuery;
+  update(values: { dismissed_at: string }): DriveNotesWriteQuery;
+}
+
+interface DriveNotesDatabase {
+  from(table: 'drive_notes_unmatched'): DriveNotesTable;
+}
+
+const db = supabase as unknown as DriveNotesDatabase;
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isNotaNaoAssociada(value: unknown): value is NotaNaoAssociada {
+  return typeof value === 'object' && value !== null
+    && 'drive_file_id' in value && typeof value.drive_file_id === 'string'
+    && 'file_name' in value && typeof value.file_name === 'string'
+    && 'parsed_title' in value && isNullableString(value.parsed_title)
+    && 'occurred_at' in value && isNullableString(value.occurred_at)
+    && 'drive_email' in value && isNullableString(value.drive_email)
+    && 'web_view_link' in value && isNullableString(value.web_view_link);
 }
 
 export function UnmatchedDriveNotesAlert() {
@@ -44,7 +82,7 @@ export function UnmatchedDriveNotesAlert() {
         .limit(20);
       // Aviso é acessório: se a consulta falhar, a tela segue sem ele.
       if (error) return [];
-      return (data ?? []) as NotaNaoAssociada[];
+      return Array.isArray(data) ? data.filter(isNotaNaoAssociada) : [];
     },
   });
 

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
@@ -61,6 +60,10 @@ import { AggregatedCompanyView } from '@/components/team/AggregatedCompanyView';
 import { RepMeetingsTracker } from '@/components/team/RepMeetingsTracker';
 import { ClientAssignmentsManager } from '@/components/team/ClientAssignmentsManager';
 import { MeetingStatusLogsView } from '@/components/team/MeetingStatusLogsView';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
 
 interface TeamMember {
   id: string;
@@ -221,7 +224,7 @@ export default function Team() {
           .filter(r => r.user_id === profile.id)
           .map(r => r.role),
         is_calendar_connected: connectedUserIds.has(profile.id),
-        is_active: (profile as any).is_active !== 'false',
+        is_active: profile.is_active !== 'false',
       }));
 
       setAllUsers(usersWithRoles);
@@ -257,7 +260,7 @@ export default function Team() {
             to_user_id
           `)
           .eq('client_id', viewClientId)
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .order('created_at', { ascending: false });
 
         // Map expectations with user info
@@ -316,10 +319,10 @@ export default function Team() {
       setSelectedUserId('');
       setIsAssignDialogOpen(false);
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao atribuir usuário',
+        description: getErrorMessage(error, 'Falha ao atribuir usuário'),
         variant: 'destructive',
       });
     } finally {
@@ -354,10 +357,10 @@ export default function Team() {
       setPeriodEnd('');
       setIsExpectationDialogOpen(false);
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao enviar expectativa',
+        description: getErrorMessage(error, 'Falha ao enviar expectativa'),
         variant: 'destructive',
       });
     } finally {
@@ -383,10 +386,10 @@ export default function Team() {
       });
 
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao remover usuário',
+        description: getErrorMessage(error, 'Falha ao remover usuário'),
         variant: 'destructive',
       });
     }
@@ -434,10 +437,10 @@ export default function Team() {
         setIsAddMemberDialogOpen(false);
       }
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao convidar membro',
+        description: getErrorMessage(error, 'Falha ao convidar membro'),
         variant: 'destructive',
       });
     } finally {
@@ -537,10 +540,10 @@ export default function Team() {
       setIsEditRoleDialogOpen(false);
       await fetchData();
       queryClient.invalidateQueries({ queryKey: ['sales-reps'] });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao atualizar usuário',
+        description: getErrorMessage(error, 'Falha ao atualizar usuário'),
         variant: 'destructive',
       });
     } finally {
@@ -569,10 +572,10 @@ export default function Team() {
       setIsEditRoleDialogOpen(false);
       await fetchData();
       queryClient.invalidateQueries({ queryKey: ['sales-reps'] });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao apagar usuário',
+        description: getErrorMessage(error, 'Falha ao apagar usuário'),
         variant: 'destructive',
       });
     } finally {
@@ -602,10 +605,10 @@ export default function Team() {
         prev ? { ...prev, is_calendar_connected: false } : prev
       );
       await fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao desconectar calendário',
+        description: getErrorMessage(error, 'Falha ao desconectar calendário'),
         variant: 'destructive',
       });
     } finally {
@@ -670,11 +673,11 @@ export default function Team() {
 
       if (error) throw error;
       window.location.href = data.auth_url;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error initiating OAuth:', err);
       toast({
         title: 'Falha na Conexão',
-        description: err.message || 'Falha ao iniciar autorização Google',
+        description: getErrorMessage(err, 'Falha ao iniciar autorização Google'),
         variant: 'destructive',
       });
       setIsConnectingCalendar(false);
@@ -704,10 +707,10 @@ export default function Team() {
 
       setPasswordLink(data.link);
       setIsPasswordLinkDialogOpen(true);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao gerar link de senha',
+        description: getErrorMessage(error, 'Falha ao gerar link de senha'),
         variant: 'destructive',
       });
     } finally {
@@ -752,10 +755,10 @@ export default function Team() {
 
       await fetchData();
       queryClient.invalidateQueries({ queryKey: ['sales-reps'] });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao alterar status',
+        description: getErrorMessage(error, 'Falha ao alterar status'),
         variant: 'destructive',
       });
     }

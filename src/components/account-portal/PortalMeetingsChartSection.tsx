@@ -24,6 +24,13 @@ const TYPES = [
   { key: 'no_show_meeting', label: 'No show meeting', color: '#6b7a1e' },
 ] as const;
 
+type ActivityType = (typeof TYPES)[number]['key'];
+type ActivityCounts = Record<ActivityType, number>;
+
+function isActivityType(value: string): value is ActivityType {
+  return TYPES.some(({ key }) => key === value);
+}
+
 /**
  * Block — meetings done vs. to do (this year), stacked by activity type.
  * Reads an aggregated, security-definer RPC (portal_meeting_activities) because
@@ -34,17 +41,17 @@ export default function PortalMeetingsChartSection({ clientId }: Props) {
     queryKey: ['portal-meeting-activities', clientId],
     enabled: !!clientId,
     queryFn: async () => {
-      const { data: rows, error } = await (supabase as any).rpc('portal_meeting_activities', {
+      const { data: rows, error } = await supabase.rpc('portal_meeting_activities', {
         _client_id: clientId,
       });
       if (error) throw error;
 
-      const empty = () => ({ call: 0, meeting: 0, no_show_meeting: 0 });
+      const empty = (): ActivityCounts => ({ call: 0, meeting: 0, no_show_meeting: 0 });
       const done = empty();
       const todo = empty();
-      for (const r of (rows || []) as { done: boolean; type: string; n: number }[]) {
+      for (const r of rows ?? []) {
         const target = r.done ? done : todo;
-        if (r.type in target) (target as any)[r.type] = Number(r.n);
+        if (isActivityType(r.type)) target[r.type] = r.n;
       }
       return [
         { bucket: 'Done', ...done },
@@ -53,7 +60,7 @@ export default function PortalMeetingsChartSection({ clientId }: Props) {
     },
   });
 
-  const hasData = (data ?? []).some((d) => TYPES.some((t) => (d as any)[t.key] > 0));
+  const hasData = (data ?? []).some((d) => TYPES.some((t) => d[t.key] > 0));
 
   return (
     <Card>

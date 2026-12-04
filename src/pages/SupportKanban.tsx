@@ -47,13 +47,13 @@ export default function SupportKanban() {
       // pipedrive_id repete entre clientes (cada Pipedrive numera do 1) — o
       // mapa precisa ser por (cliente, deal), senão o título de um deal de
       // OUTRO cliente com o mesmo número sobrescreve o certo.
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_deals')
         .select('client_id, pipedrive_id, title, organization_name')
         .in('pipedrive_id', dealIds);
       if (error) throw error;
       const m = new Map<string, string>();
-      (data || []).forEach((d: any) => m.set(`${d.client_id}:${d.pipedrive_id}`, d.title || d.organization_name || `Deal #${d.pipedrive_id}`));
+      (data || []).forEach((d) => m.set(`${d.client_id}:${d.pipedrive_id}`, d.title || d.organization_name || `Deal #${d.pipedrive_id}`));
       return m;
     },
   });

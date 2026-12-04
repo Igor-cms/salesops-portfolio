@@ -21,9 +21,12 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
   buildLabelNameMapFromDb,
   buildStageNameMap,
+  asPipedriveEntityPayload,
   corsHeaders,
   fetchPipedriveLabelMap,
   fetchWithRetry,
+  isPipedriveEntityPayload,
+  isRecord,
   mapActivityToRow,
   mapDealToRow,
   mapNoteToRow,
@@ -32,6 +35,8 @@ import {
   parsePipedriveDate,
   upsertLabelDictionary,
   type PipedriveDealPayload,
+  type PipedriveEntityPayload,
+  type PipedriveSupabaseClient,
 } from '../_shared/pipedrive.ts';
 
 // Entidades alem de deal espelhadas via webhook. timeCol: coluna que guarda o
@@ -41,8 +46,7 @@ const WEBHOOK_ENTITIES: Record<
   {
     table: string;
     endpoint: string;
-    // deno-lint-ignore no-explicit-any
-    map: (payload: any, clientId: string) => Record<string, unknown>;
+    map: (payload: PipedriveEntityPayload, clientId: string) => Record<string, unknown>;
     timeCol: string;
   }
 > = {
@@ -108,8 +112,7 @@ function normalizeEntity(meta: Record<string, unknown> | undefined, body: Record
 }
 
 async function getCaches(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   apiKey: string,
 ): Promise<ClientCache> {
@@ -132,13 +135,16 @@ async function getCaches(
 
 // fetchEntityById: GET generico /v1/<endpoint>/<id> para payloads truncados ou
 // ausentes (e para o winner de merges de person/org).
-// deno-lint-ignore no-explicit-any
-async function fetchEntityById(apiKey: string, endpoint: string, id: string): Promise<any | null> {
+async function fetchEntityById(
+  apiKey: string,
+  endpoint: string,
+  id: string,
+): Promise<PipedriveEntityPayload | null> {
   try {
     const url = `https://api.pipedrive.com/v1/${endpoint}/${id}?api_token=${apiKey}`;
     const { response } = await fetchWithRetry(url);
-    const data = await response.json();
-    return data?.data ?? null;
+    const data: unknown = await response.json();
+    return isRecord(data) ? asPipedriveEntityPayload(data.data) : null;
   } catch (err) {
     console.error(`[webhook] fetchEntityById failed ${endpoint}/${id}`, err);
     return null;
@@ -148,8 +154,7 @@ async function fetchEntityById(apiKey: string, endpoint: string, id: string): Pr
 // guardedUpsertGeneric: mesma regra anti-out-of-order do guardedUpsert de
 // deals, parametrizada por tabela e coluna de update_time. Retorna true se pulou.
 async function guardedUpsertGeneric(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   table: string,
   timeCol: string,
   clientId: string,
@@ -183,8 +188,8 @@ async function fetchDealById(apiKey: string, dealId: string): Promise<PipedriveD
   try {
     const url = `https://api.pipedrive.com/v1/deals/${dealId}?api_token=${apiKey}`;
     const { response } = await fetchWithRetry(url);
-    const data = await response.json();
-    return (data?.data as PipedriveDealPayload) ?? null;
+    const data: unknown = await response.json();
+    return isRecord(data) ? asPipedriveEntityPayload(data.data) as PipedriveDealPayload | null : null;
   } catch (err) {
     console.error(`[webhook] fetchDealById failed deal=${dealId}`, err);
     return null;
@@ -290,11 +295,9 @@ Deno.serve(async (req) => {
 
   // Pipedrive v1: body.current/previous. v2: body.data/previous.
   const dataPayload =
-    (body.data as PipedriveDealPayload | undefined) ??
-    (body.current as PipedriveDealPayload | undefined) ??
-    null;
-  const previousPayload =
-    (body.previous as PipedriveDealPayload | null | undefined) ?? null;
+    asPipedriveEntityPayload(body.data) ??
+    asPipedriveEntityPayload(body.current);
+  const previousPayload = asPipedriveEntityPayload(body.previous);
 
   // v2: meta.entity_id; v1: meta.id. Fallback para o id do payload.
   const objectIdRaw =
@@ -398,9 +401,8 @@ Deno.serve(async (req) => {
           }
         }
       } else if (action === 'create' || action === 'update') {
-        // deno-lint-ignore no-explicit-any
-        let payload: any = dataPayload ?? null;
-        if ((!payload || payload.id == null) && apiKey) {
+        let payload = asPipedriveEntityPayload(dataPayload);
+        if (!payload && apiKey) {
           payload = await fetchEntityById(apiKey, cfg.endpoint, objectId!);
           pipedriveCalls += 1;
         }
@@ -466,7 +468,7 @@ Deno.serve(async (req) => {
 
     // ---- CREATE / UPDATE ----
     else if (action === 'create' || action === 'update') {
-      let deal: PipedriveDealPayload | null = dataPayload ?? null;
+      let deal: PipedriveDealPayload | null = dataPayload as PipedriveDealPayload | null;
 
       // Fallback: payload truncado ou ausente -> busca por id.
       if ((!deal || deal.id == null) && apiKey) {
@@ -543,8 +545,7 @@ Deno.serve(async (req) => {
 // guardedUpsert: aplica regra "nao sobrescreve com dado mais antigo".
 // Compara pipedrive_update_time recebido com o gravado. Retorna true se pulou.
 async function guardedUpsert(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   row: ReturnType<typeof mapDealToRow>,
 ): Promise<boolean> {

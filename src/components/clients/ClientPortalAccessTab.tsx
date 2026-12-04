@@ -54,22 +54,26 @@ export default function ClientPortalAccessTab({ clientId, clientName }: Props) {
         .from('client_user_assignments')
         .select('user_id')
         .eq('client_id', clientId);
-      const ids = (assignments || []).map((a: any) => a.user_id);
+      const ids = (assignments || []).map((assignment) => assignment.user_id);
       if (ids.length === 0) return [];
 
       const { data: clientRoles } = await supabase
         .from('user_roles')
         .select('user_id')
-        .eq('role', 'client' as any)
+        .eq('role', 'client')
         .in('user_id', ids);
-      const clientIds = new Set((clientRoles || []).map((r: any) => r.user_id));
+      const clientIds = new Set((clientRoles || []).map((role) => role.user_id));
       if (clientIds.size === 0) return [];
 
       const { data: profiles } = await supabase
         .from('profiles')
         .select('id, email, full_name')
         .in('id', Array.from(clientIds));
-      return (profiles || []).map((p: any) => ({ user_id: p.id, email: p.email, full_name: p.full_name }));
+      return (profiles || []).map((profile) => ({
+        user_id: profile.id,
+        email: profile.email,
+        full_name: profile.full_name,
+      }));
     },
   });
 
@@ -94,8 +98,12 @@ export default function ClientPortalAccessTab({ clientId, clientName }: Props) {
       setPassword('');
       setFullName('');
       qc.invalidateQueries({ queryKey: ['client-portal-users', clientId] });
-    } catch (e: any) {
-      toast({ title: 'Não foi possível criar o acesso', description: e?.message, variant: 'destructive' });
+    } catch (error: unknown) {
+      toast({
+        title: 'Não foi possível criar o acesso',
+        description: error instanceof Error ? error.message : undefined,
+        variant: 'destructive',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -117,8 +125,12 @@ export default function ClientPortalAccessTab({ clientId, clientName }: Props) {
       toast({ title: data?.message || 'Senha redefinida.' });
       setResetTarget(null);
       setResetPassword('');
-    } catch (e: any) {
-      toast({ title: 'Não foi possível redefinir a senha', description: e?.message, variant: 'destructive' });
+    } catch (error: unknown) {
+      toast({
+        title: 'Não foi possível redefinir a senha',
+        description: error instanceof Error ? error.message : undefined,
+        variant: 'destructive',
+      });
     } finally {
       setResetting(false);
     }

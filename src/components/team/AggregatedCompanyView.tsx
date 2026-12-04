@@ -51,11 +51,11 @@ interface CompanyAssignment {
   repId: string;
   repName: string;
   createdAt: string;
-  updatedAt: string;
+  updatedAt: string | null;
   source: string;
   companyName: string;
   companyEmail: string | null;
-  meetingCount?: number;
+  meetingCount?: number | null;
 }
 
 interface AggregatedCompany {
@@ -64,6 +64,13 @@ interface AggregatedCompany {
   assignments: CompanyAssignment[];
   latestUpdatedAt: string;
   totalMeetings: number;
+}
+
+interface AggregatedCompanyResponse {
+  companyName: string;
+  companyEmail: string | null;
+  assignments: CompanyAssignment[];
+  totalMeetings?: number | null;
 }
 
 interface Client {
@@ -86,6 +93,42 @@ interface AggregatedCompanyViewProps {
 }
 
 type SortOption = "recent" | "oldest" | "name";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function isCompanyAssignment(value: unknown): value is CompanyAssignment {
+  const assignment = asRecord(value);
+  return !!assignment &&
+    typeof assignment.id === "string" &&
+    typeof assignment.clientId === "string" &&
+    typeof assignment.clientName === "string" &&
+    typeof assignment.repId === "string" &&
+    typeof assignment.repName === "string" &&
+    typeof assignment.createdAt === "string" &&
+    (typeof assignment.updatedAt === "string" || assignment.updatedAt === null) &&
+    typeof assignment.source === "string" &&
+    typeof assignment.companyName === "string" &&
+    (typeof assignment.companyEmail === "string" || assignment.companyEmail === null) &&
+    (assignment.meetingCount === undefined ||
+      typeof assignment.meetingCount === "number" ||
+      assignment.meetingCount === null);
+}
+
+function isAggregatedCompany(value: unknown): value is AggregatedCompanyResponse {
+  const company = asRecord(value);
+  return !!company &&
+    typeof company.companyName === "string" &&
+    (typeof company.companyEmail === "string" || company.companyEmail === null) &&
+    Array.isArray(company.assignments) &&
+    company.assignments.every(isCompanyAssignment) &&
+    (company.totalMeetings === undefined ||
+      typeof company.totalMeetings === "number" ||
+      company.totalMeetings === null);
+}
 
 export function AggregatedCompanyView({ clients, salesReps, onDataChange, onCompaniesLoad }: AggregatedCompanyViewProps) {
   const [companies, setCompanies] = useState<AggregatedCompany[]>([]);
@@ -125,8 +168,13 @@ export function AggregatedCompanyView({ clients, salesReps, onDataChange, onComp
       if (error) throw error;
       
       // Process data to include latestUpdatedAt and meeting counts
-      const processedCompanies: AggregatedCompany[] = (data?.companies || []).map((company: any) => {
-        const latestUpdatedAt = company.assignments.reduce((latest: string, a: any) => {
+      const response: unknown = data;
+      const responseData = asRecord(response);
+      const rawCompanies = Array.isArray(responseData?.companies)
+        ? responseData.companies as unknown[]
+        : [];
+      const processedCompanies: AggregatedCompany[] = rawCompanies.filter(isAggregatedCompany).map(company => {
+        const latestUpdatedAt = company.assignments.reduce((latest, a) => {
           const aDate = a.updatedAt || a.createdAt;
           return aDate > latest ? aDate : latest;
         }, company.assignments[0]?.createdAt || new Date().toISOString());
@@ -165,7 +213,7 @@ export function AggregatedCompanyView({ clients, salesReps, onDataChange, onComp
 
   // Filter and sort companies
   const filteredCompanies = useMemo(() => {
-    let result = companies.filter(company => {
+    const result = companies.filter(company => {
       if (searchCompany && !company.companyName.toLowerCase().includes(searchCompany.toLowerCase())) {
         return false;
       }

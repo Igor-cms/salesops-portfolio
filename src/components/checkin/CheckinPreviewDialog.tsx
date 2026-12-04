@@ -11,8 +11,8 @@ import { fromISODate } from "@/lib/businessDays";
 import { parseJsonField } from "@/lib/parseJsonField";
 import { DevMetricsPanel } from "./DevMetricsPanel";
 import {
+  type DevTaskStatus,
   TASK_STATUS_LABEL,
-  isDevTaskEntry,
   parseForecastHistory,
   parseSubtasks,
   parseTaskStatus,
@@ -39,8 +39,25 @@ interface CustomGoalAchieved {
 interface DeveloperTaskAchieved {
   id: string;
   title: string;
-  status: 'done' | 'not_done';
+  status: DevTaskStatus;
   is_extra?: boolean;
+}
+
+interface CheckinPriority {
+  id: string;
+  title: string;
+  priority?: string;
+  type?: string;
+  selected?: boolean;
+  subtasks?: unknown;
+  forecast_date?: string | null;
+  forecast_history?: unknown;
+}
+
+function isDeveloperTaskAchieved(
+  entry: CustomGoalAchieved | DeveloperTaskAchieved,
+): entry is DeveloperTaskAchieved {
+  return 'status' in entry && typeof entry.id === "string" && typeof entry.title === "string";
 }
 
 interface CheckinLogData {
@@ -61,7 +78,7 @@ interface CheckinLogData {
   checkout_difference_explanation: string | null;
   custom_goals_targets: CustomGoalTarget[] | null;
   checkout_custom_goals_achieved: (CustomGoalAchieved | DeveloperTaskAchieved)[] | null;
-  priorities: Array<{ id: string; title: string; priority?: string; selected?: boolean }> | null;
+  priorities: CheckinPriority[] | null;
   selected_funnel_stages: string[] | null;
   manager_direction: string | null;
   manager_question: string | null;
@@ -83,14 +100,14 @@ interface CheckinPreviewDialogProps {
 function isDeveloperCheckin(log: CheckinLogData): boolean {
   const priorities = log.priorities || [];
   if (priorities.length === 0) return false;
-  return priorities.some((p: any) => p?.type === 'dev_task' || 'selected' in (p || {}));
+  return priorities.some((p) => p.type === 'dev_task' || 'selected' in p);
 }
 
 // Check if checkout data contains developer tasks
 function isDeveloperCheckout(log: CheckinLogData): boolean {
-  const achieved = parseJsonField(log.checkout_custom_goals_achieved);
+  const achieved = parseJsonField<CustomGoalAchieved | DeveloperTaskAchieved>(log.checkout_custom_goals_achieved);
   if (achieved.length === 0) return isDeveloperCheckin(log);
-  return achieved.some((item: any) => 'status' in item && (item.status === 'done' || item.status === 'not_done'));
+  return achieved.some((item) => 'status' in item && (item.status === 'done' || item.status === 'not_done'));
 }
 
 export function CheckinPreviewDialog({
@@ -103,8 +120,8 @@ export function CheckinPreviewDialog({
   if (!log) return null;
 
   const customGoalsTargets = parseJsonField<CustomGoalTarget>(log.custom_goals_targets);
-  const customGoalsAchieved = parseJsonField(log.checkout_custom_goals_achieved);
-  const priorities = (log.priorities || []) as Array<{ id: string; title: string; priority?: string; selected?: boolean }>;
+  const customGoalsAchieved = parseJsonField<CustomGoalAchieved | DeveloperTaskAchieved>(log.checkout_custom_goals_achieved);
+  const priorities = log.priorities || [];
   const selectedStages = parseJsonField<string>(log.selected_funnel_stages);
 
   const isDevCheckin = isDeveloperCheckin(log);
@@ -130,9 +147,9 @@ export function CheckinPreviewDialog({
   const renderDeveloperCheckinView = () => {
     // No fluxo unificado, estar em `priorities` já significa selecionada — só o
     // fluxo legado gravava as não escolhidas com selected=false.
-    const isUnselected = (p: any) => 'selected' in (p || {}) && !p.selected;
-    const selectedTasks = priorities.filter((p: any) => !isUnselected(p));
-    const managerQuestionsAnswers = (log as any).manager_questions_answers as Record<string, string> | null;
+    const isUnselected = (p: CheckinPriority) => p.selected !== undefined && !p.selected;
+    const selectedTasks = priorities.filter((p) => !isUnselected(p));
+    const managerQuestionsAnswers = log.manager_questions_answers;
 
     return (
       <>
@@ -145,7 +162,7 @@ export function CheckinPreviewDialog({
           {selectedTasks.length > 0 ? (
             <div className="space-y-1">
               {selectedTasks.map((task) => {
-                const subs = parseSubtasks((task as any).subtasks);
+                const subs = parseSubtasks(task.subtasks);
                 return (
                   <div key={task.id} className="text-sm bg-muted rounded-lg px-3 py-2">
                     <div className="flex items-center gap-2">
@@ -258,7 +275,7 @@ export function CheckinPreviewDialog({
 
   const renderDeveloperCheckoutView = () => {
     // Só tarefas: as métricas do dev vivem fora do log por conta.
-    const devTasks = customGoalsAchieved.filter(isDevTaskEntry) as DeveloperTaskAchieved[];
+    const devTasks = customGoalsAchieved.filter(isDeveloperTaskAchieved);
     const regularTasks = devTasks.filter(t => !t.is_extra);
     const extraTasks = devTasks.filter(t => t.is_extra);
     const doneTasks = devTasks.filter(t => parseTaskStatus(t.status) === 'done');
@@ -304,11 +321,11 @@ export function CheckinPreviewDialog({
           </Label>
           <div className="space-y-1">
             {regularTasks.map((task) => {
-              const subs = parseSubtasks((task as any).subtasks);
+              const subs = parseSubtasks(task.subtasks);
               const prog = subtaskProgress(subs);
               const status = parseTaskStatus(task.status);
-              const forecast = (task as any).forecast_date as string | null | undefined;
-              const forecastHistory = parseForecastHistory((task as any).forecast_history);
+              const forecast = task.forecast_date;
+              const forecastHistory = parseForecastHistory(task.forecast_history);
               return (
                 <div
                   key={task.id}
@@ -598,7 +615,7 @@ export function CheckinPreviewDialog({
 
                   {customGoalsAchieved.length > 0 && (
                     <div className="grid grid-cols-3 gap-2 mt-2">
-                      {customGoalsAchieved.map((goal: any) => (
+                      {customGoalsAchieved.filter((goal): goal is CustomGoalAchieved => 'achieved' in goal).map((goal) => (
                         <div key={goal.id} className="bg-muted rounded-lg p-3 text-center">
                           <div className="text-xs text-muted-foreground truncate">{goal.goal_name}</div>
                           <div className="font-semibold text-sm flex items-center justify-center gap-1">

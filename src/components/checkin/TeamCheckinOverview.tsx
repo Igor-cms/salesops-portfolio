@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -233,7 +232,7 @@ export function TeamCheckinOverview({ clientId }: TeamCheckinOverviewProps) {
     const { data: clientsData } = await supabase
       .from('clients')
       .select('id, name')
-      .eq('is_active', true as any);
+      .eq('is_active', true);
     
     const clientMap = new Map<string, string>();
     if (clientsData) {
@@ -265,7 +264,7 @@ export function TeamCheckinOverview({ clientId }: TeamCheckinOverviewProps) {
         const { data } = await supabase
           .from('profiles')
           .select('id, full_name, email, avatar_url')
-          .eq('is_approved', true as any)
+          .eq('is_approved', true)
           .eq('is_active', 'true')
           .in('id', eligibleIds);
         profileList = data || [];
@@ -282,7 +281,7 @@ export function TeamCheckinOverview({ clientId }: TeamCheckinOverviewProps) {
           const { data } = await supabase
             .from('profiles')
             .select('id, full_name, email, avatar_url')
-            .eq('is_approved', true as any)
+            .eq('is_approved', true)
             .eq('is_active', 'true')
             .in('id', assignedIds);
           profileList = data || [];

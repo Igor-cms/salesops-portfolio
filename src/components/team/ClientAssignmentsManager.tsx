@@ -29,6 +29,19 @@ interface ClientAssignmentsManagerProps {
   teamMembers: TeamMember[];
 }
 
+function errorMessage(error: unknown): string | undefined {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return undefined;
+}
+
 export function ClientAssignmentsManager({ clients, teamMembers }: ClientAssignmentsManagerProps) {
   const { toast } = useToast();
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -55,7 +68,7 @@ export function ClientAssignmentsManager({ clients, teamMembers }: ClientAssignm
     setAssignments(assignmentsRes.data || []);
     
     const schedMap: Record<string, string> = {};
-    (profilesRes.data || []).forEach((p: any) => {
+    (profilesRes.data || []).forEach(p => {
       if (p.scheduling_client_id) {
         schedMap[p.id] = p.scheduling_client_id;
       }
@@ -108,10 +121,10 @@ export function ClientAssignmentsManager({ clients, teamMembers }: ClientAssignm
         setAssignments(prev => [...prev, { user_id: userId, client_id: clientId }]);
         toast({ title: 'Atribuição adicionada' });
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao atualizar atribuição',
+        description: errorMessage(error) || 'Falha ao atualizar atribuição',
         variant: 'destructive',
       });
     } finally {
@@ -141,10 +154,10 @@ export function ClientAssignmentsManager({ clients, teamMembers }: ClientAssignm
       });
       
       toast({ title: clientId ? 'Conta de agendamento definida' : 'Conta de agendamento removida' });
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao atualizar conta de agendamento',
+        description: errorMessage(error) || 'Falha ao atualizar conta de agendamento',
         variant: 'destructive',
       });
     } finally {

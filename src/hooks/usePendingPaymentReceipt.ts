@@ -6,9 +6,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { PaymentReceipt } from '@/components/checkin/PaymentReceiptAlertDialog';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // payment_receipt_acks é tabela nova, ainda fora do types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
+
+interface ReceiptAckRow {
+  document_id: string;
+  profile_id: string;
+}
 
 export function usePendingPaymentReceipt(userId: string | undefined) {
   const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
@@ -21,12 +27,12 @@ export function usePendingPaymentReceipt(userId: string | undefined) {
       // Via `db`: external_url ainda não está no types.ts gerado. O comprovante
       // pode ser link em vez de arquivo, e o aviso precisa saber disso.
       db
-        .from('financial_documents')
+        .from<PaymentReceipt>('financial_documents')
         .select('id, name, file_path, external_url, reference_month')
         .eq('user_id', userId)
         .eq('type', 'comprovante_pagamento')
         .order('created_at', { ascending: false }),
-      db.from('payment_receipt_acks').select('document_id').eq('profile_id', userId),
+      db.from<ReceiptAckRow>('payment_receipt_acks').select('document_id').eq('profile_id', userId),
     ]);
 
     if (docsRes.error) {
@@ -34,12 +40,12 @@ export function usePendingPaymentReceipt(userId: string | undefined) {
       return;
     }
     const vistos = new Set<string>(
-      ((acksRes.data ?? []) as { document_id: string }[]).map((a) => a.document_id),
+      (acksRes.data ?? []).map((a) => a.document_id),
     );
     // O mais recente primeiro: se houver mais de um pendente, os outros
     // aparecem nas próximas vezes, um aviso por vez.
-    const pendente = (docsRes.data ?? []).find((d) => !vistos.has(d.id));
-    setReceipt((pendente as PaymentReceipt) ?? null);
+    const pending = (docsRes.data ?? []).find((d) => !vistos.has(d.id));
+    setReceipt(pending ?? null);
   }, [userId]);
 
   useEffect(() => {
@@ -51,7 +57,7 @@ export function usePendingPaymentReceipt(userId: string | undefined) {
     setSaving(true);
     try {
       const { error } = await db
-        .from('payment_receipt_acks')
+        .from<ReceiptAckRow>('payment_receipt_acks')
         .insert({ document_id: receipt.id, profile_id: userId });
       // Corrida com outra aba cai no unique — o aviso já foi dado, segue o jogo.
       if (error && error.code !== '23505') throw error;

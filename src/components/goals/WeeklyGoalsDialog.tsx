@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -50,8 +49,8 @@ export function WeeklyGoalsDialog({ open, onOpenChange, currentUserId }: WeeklyG
       const { data } = await supabase
         .from('profiles')
         .select('id, full_name, email')
-        .eq('is_active', true as any)
-        .eq('is_approved', true as any)
+        .eq('is_active', 'true')
+        .eq('is_approved', true)
         .order('full_name');
       setProfiles(data || []);
     };
@@ -78,7 +77,7 @@ export function WeeklyGoalsDialog({ open, onOpenChange, currentUserId }: WeeklyG
           .from('daily_checkin_settings')
           .select('override_daily_meetings, override_daily_revenue')
           .eq('user_id', selectedUserId)
-          .eq('checkin_enabled', true as any),
+          .eq('checkin_enabled', 'true'),
         supabase
           .from('daily_checkin_logs')
           .select('checkout_revenue_achieved')
@@ -88,10 +87,10 @@ export function WeeklyGoalsDialog({ open, onOpenChange, currentUserId }: WeeklyG
       ]);
 
       const dailyMeetings = (settingsRes.data || []).reduce(
-        (sum, s) => sum + (s.override_daily_meetings || 0), 0
+        (sum, s) => sum + (Number(s.override_daily_meetings) || 0), 0
       );
       const dailyRevenue = (settingsRes.data || []).reduce(
-        (sum, s) => sum + (s.override_daily_revenue || 0), 0
+        (sum, s) => sum + (Number(s.override_daily_revenue) || 0), 0
       );
 
       const activitiesActual = (logsRes.data || []).reduce(

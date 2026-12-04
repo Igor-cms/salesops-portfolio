@@ -80,9 +80,9 @@ export function ClientProvider({ children }: { children: ReactNode }) {
       if (isClient && !targetIsManager) {
         // Cliente externo: a tabela clients é negada (guarda segredos). Usa a
         // função segura que devolve só colunas públicas das contas acessíveis.
-        const { data: portalClients, error } = await (supabase as any).rpc('portal_list_clients');
+        const { data: portalClients, error } = await supabase.rpc('portal_list_clients');
         if (error) throw error;
-        data = ((portalClients || []) as any[]).map((c) => ({
+        data = (portalClients || []).map((c) => ({
           id: c.id,
           name: c.name,
           country: c.country,
@@ -107,7 +107,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         const { data: allClients, error } = await supabase
           .from('clients')
           .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .order('name');
 
         if (error) throw error;
@@ -127,7 +127,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
             .from('clients')
             .select('id, name, country, currency, logo_url, is_active, pipedrive_api_key, pipedrive_pipeline_id, excluded_owner_emails')
             .in('id', clientIds)
-            .eq('is_active', true as any)
+            .eq('is_active', true)
             .order('name');
 
           if (error) throw error;

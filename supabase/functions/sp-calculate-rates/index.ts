@@ -15,6 +15,13 @@ interface ReqBody {
   cohort_period?: 'weekly' | 'monthly' | null;
 }
 
+function getErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'message' in error && error.message != null) {
+    return String(error.message);
+  }
+  return String(error);
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -281,7 +288,7 @@ Deno.serve(async (req) => {
   } catch (err) {
     console.error('sp-calculate-rates error', err);
     return new Response(
-      JSON.stringify({ error: String((err as any)?.message ?? err) }),
+      JSON.stringify({ error: getErrorMessage(err) }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }

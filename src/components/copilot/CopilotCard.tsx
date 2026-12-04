@@ -399,7 +399,7 @@ export function CopilotCard({ item, clientId, initialSuggestion, genState, onGen
     if (!item.deal) return;
     setCrmLoading(true);
     try {
-      const { data } = await (supabase as any)
+      const { data } = await supabase
         .from('pipedrive_deals')
         .select('id, pipedrive_id, title, amount, status, stage_id, pipeline_id, expected_close_date, owner_email')
         .eq('id', item.deal.id)

@@ -16,7 +16,7 @@ export function useSchedulingClient() {
         .single();
       
       if (error) throw error;
-      return (data as any)?.scheduling_client_id as string | null;
+      return data.scheduling_client_id;
     },
     enabled: !!user?.id,
     staleTime: 2 * 60 * 1000,

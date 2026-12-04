@@ -1,6 +1,12 @@
 import { useCallback, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { CopilotIntent, CopilotSuggestion, resolveSuggestion } from '@/hooks/useCopilotSuggest';
+import {
+  CopilotIntent,
+  CopilotSuggestion,
+  getFunctionErrorMessage,
+  isCopilotSuggestion,
+  resolveSuggestion,
+} from '@/hooks/useCopilotSuggest';
 
 // Gerações assíncronas de mensagem no Copiloto. O estado vive na PÁGINA (não
 // no cartão), então disparar em vários itens roda em paralelo e cada um segue
@@ -50,7 +56,7 @@ export function useCopilotGenerations(clientId: string | null) {
       }
       patch(key, { status: 'generating', error: undefined });
       try {
-        const { data, error } = await supabase.functions.invoke('copilot-suggest', {
+        const { data, error } = await supabase.functions.invoke<unknown>('copilot-suggest', {
           body: {
             clientId,
             dealPipedriveId,
@@ -62,15 +68,18 @@ export function useCopilotGenerations(clientId: string | null) {
           },
         });
         if (error) {
-          let message = error.message;
-          try {
-            const body = await (error as any).context?.json?.();
-            if (body?.error) message = body.error;
-          } catch { /* mantém padrão */ }
-          throw new Error(message);
+          throw new Error(await getFunctionErrorMessage(error));
         }
-        if (data?.error) throw new Error(data.error);
-        const suggestion = data.suggestion as CopilotSuggestion;
+        if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+          throw new Error('Invalid copilot suggestion response');
+        }
+        if ('error' in data && typeof data.error === 'string' && data.error) {
+          throw new Error(data.error);
+        }
+        if (!('suggestion' in data) || !isCopilotSuggestion(data.suggestion)) {
+          throw new Error('Invalid copilot suggestion response');
+        }
+        const suggestion: CopilotSuggestion = data.suggestion;
         setStates(prev => ({
           ...prev,
           [key]: { status: 'ready', suggestion, message: suggestion.suggested_message },

@@ -42,6 +42,76 @@ export const COPILOT_INTENTS: { value: CopilotIntent; label: string; hint: strin
 export const intentLabel = (intent?: CopilotIntent | null) =>
   COPILOT_INTENTS.find(i => i.value === intent)?.label ?? 'objetivo da etapa';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCopilotIntent(value: unknown): value is CopilotIntent {
+  return value === 'book_call' || value === 'qualify' || value === 'present_offer' || value === 'follow_up';
+}
+
+function isMessageChannel(value: unknown): value is CopilotSuggestion['message_channel'] {
+  return value === 'instagram' || value === 'whatsapp' || value === 'email' || value === 'call' || value === 'other';
+}
+
+export function isCopilotSuggestion(value: unknown): value is CopilotSuggestion {
+  if (
+    !isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.situation_summary !== 'string'
+    || typeof value.suggested_message !== 'string'
+    || !isMessageChannel(value.message_channel)
+  ) {
+    return false;
+  }
+
+  const activity = value.next_activity;
+  const validActivity = activity === null || (
+    isRecord(activity)
+    && typeof activity.type === 'string'
+    && typeof activity.subject === 'string'
+    && typeof activity.days_from_now === 'number'
+    && typeof activity.note === 'string'
+  );
+  if (!validActivity) return false;
+
+  const stringOptionals = ['suggested_stage_id', 'suggested_stage_name', 'stage_change_reason', 'learned_rule'];
+  if (stringOptionals.some((key) => key in value && value[key] !== null && typeof value[key] !== 'string')) {
+    return false;
+  }
+
+  const assessment = value.activity_assessment;
+  if (
+    assessment !== undefined
+    && assessment !== null
+    && (
+      !isRecord(assessment)
+      || (assessment.verdict !== 'keep' && assessment.verdict !== 'replace')
+      || typeof assessment.rationale !== 'string'
+    )
+  ) {
+    return false;
+  }
+
+  return (value.intent === undefined || value.intent === null || isCopilotIntent(value.intent))
+    && (value.intent_auto === undefined || typeof value.intent_auto === 'boolean');
+}
+
+export async function getFunctionErrorMessage(error: unknown): Promise<string> {
+  const message = isRecord(error) && typeof error.message === 'string'
+    ? error.message
+    : 'Function request failed';
+  const context = isRecord(error) ? error.context : null;
+  if (!(context instanceof Response)) return message;
+
+  try {
+    const body: unknown = await context.json();
+    return isRecord(body) && typeof body.error === 'string' && body.error ? body.error : message;
+  } catch {
+    return message;
+  }
+}
+
 interface SuggestInput {
   clientId: string;
   dealPipedriveId: string;
@@ -56,7 +126,7 @@ interface SuggestInput {
 export function useCopilotSuggest() {
   return useMutation({
     mutationFn: async (input: SuggestInput): Promise<CopilotSuggestion> => {
-      const { data, error } = await supabase.functions.invoke('copilot-suggest', {
+      const { data, error } = await supabase.functions.invoke<unknown>('copilot-suggest', {
         body: {
           clientId: input.clientId,
           dealPipedriveId: input.dealPipedriveId,
@@ -67,16 +137,12 @@ export function useCopilotSuggest() {
         },
       });
       if (error) {
-        // FunctionsHttpError: corpo com a mensagem real
-        let message = error.message;
-        try {
-          const body = await (error as any).context?.json?.();
-          if (body?.error) message = body.error;
-        } catch { /* mantém a mensagem padrão */ }
-        throw new Error(message);
+        throw new Error(await getFunctionErrorMessage(error));
       }
-      if (data?.error) throw new Error(data.error);
-      return data.suggestion as CopilotSuggestion;
+      if (!isRecord(data)) throw new Error('Invalid copilot suggestion response');
+      if (typeof data.error === 'string' && data.error) throw new Error(data.error);
+      if (!isCopilotSuggestion(data.suggestion)) throw new Error('Invalid copilot suggestion response');
+      return data.suggestion;
     },
   });
 }
@@ -88,14 +154,14 @@ export async function approveLearnedRule(
   rule: string,
   sourceSuggestionId: string,
 ) {
-  const { data: bv } = await (supabase as any)
+  const { data: bv } = await supabase
     .from('client_brand_voice')
     .select('learned_rules')
     .eq('client_id', clientId)
     .maybeSingle();
   const rules = Array.isArray(bv?.learned_rules) ? bv.learned_rules : [];
   if (rules.some((r: { rule: string }) => r.rule === rule)) return;
-  const { error } = await (supabase as any)
+  const { error } = await supabase
     .from('client_brand_voice')
     .upsert(
       {
@@ -117,7 +183,7 @@ export async function resolveSuggestion(
   status: 'accepted' | 'edited_accepted' | 'dismissed',
   finalMessage?: string,
 ) {
-  await (supabase as any)
+  await supabase
     .from('copilot_suggestions')
     .update({
       status,

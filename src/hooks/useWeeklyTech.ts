@@ -19,9 +19,25 @@ import {
   subtaskProgress,
 } from '@/lib/devSubtasks';
 import { type DevMetricSource, isDevMetricSource, metricSourceLabel } from '@/lib/devMetricSources';
+import type { CustomTableClient } from './dbTypeBoundary';
 
 // types.ts ainda não conhece as tabelas de métrica (migration 20260730120000).
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
+
+interface DeveloperMetricRow {
+  id: string;
+  user_id: string;
+  metric_source: string;
+  daily_target: number | null;
+}
+
+interface DeveloperMetricEntryRow {
+  metric_id: string;
+  user_id: string;
+  log_date: string;
+  value: number | string | null;
+  target: number | string | null;
+}
 
 export interface DevTaskVM {
   id: string;
@@ -136,44 +152,43 @@ async function loadWeeklyTech(today: ISODate): Promise<WeeklyTechData> {
   {
     const [defsRes, entriesRes] = await Promise.all([
       db
-        .from('developer_metrics')
+        .from<DeveloperMetricRow>('developer_metrics')
         .select('id, user_id, metric_source, daily_target')
         .in('user_id', devIds)
         .eq('is_active', true),
       db
-        .from('developer_metric_entries')
+        .from<DeveloperMetricEntryRow>('developer_metric_entries')
         .select('metric_id, user_id, log_date, value, target')
         .in('user_id', devIds)
         .gte('log_date', weekStart)
         .lte('log_date', reviewWeekEnd),
     ]);
 
-    const defs = (defsRes.data ?? []).filter((d: Record<string, unknown>) =>
-      isDevMetricSource(d.metric_source),
-    );
+    const defs = defsRes.data ?? [];
     const entries = entriesRes.data ?? [];
 
-    for (const def of defs as Record<string, unknown>[]) {
-      const mine = entries.filter((e: Record<string, unknown>) => e.metric_id === def.id);
+    for (const def of defs) {
+      if (!isDevMetricSource(def.metric_source)) continue;
+      const mine = entries.filter((e) => e.metric_id === def.id);
       if (mine.length === 0) continue;
-      const total = mine.reduce((s: number, e: Record<string, unknown>) => s + (Number(e.value) || 0), 0);
+      const total = mine.reduce((s, e) => s + (Number(e.value) || 0), 0);
       // Meta da semana = soma das metas que valiam em cada dia (definidas no
       // check-in), não o padrão × nº de dias: a meta muda de um dia para o outro.
       const withTarget = mine.filter(
-        (e: Record<string, unknown>) => e.target !== null && e.target !== undefined,
+        (e) => e.target !== null && e.target !== undefined,
       );
       const target =
         withTarget.length === 0
           ? null
-          : withTarget.reduce((s: number, e: Record<string, unknown>) => s + (Number(e.target) || 0), 0);
-      const list = metricsByUser.get(String(def.user_id)) ?? [];
+          : withTarget.reduce((s, e) => s + (Number(e.target) || 0), 0);
+      const list = metricsByUser.get(def.user_id) ?? [];
       list.push({
-        metricSource: def.metric_source as DevMetricSource,
+        metricSource: def.metric_source,
         label: metricSourceLabel(def.metric_source) ?? 'Métrica',
         weekTotal: total,
         weekTarget: target,
       });
-      metricsByUser.set(String(def.user_id), list);
+      metricsByUser.set(def.user_id, list);
     }
   }
 

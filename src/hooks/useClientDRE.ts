@@ -5,10 +5,7 @@ import { useExchangeRates } from '@/hooks/useExchangeRates';
 import {
   computeCommissions,
   computeUserTotal,
-  normalizeRule,
-  normalizeIsActive,
-  TZ_OFFSET,
-  type RawCommissionData,
+  fetchRawCommissionData,
   type UserCommissionSummary,
 } from '@/hooks/useCommissionData';
 
@@ -82,51 +79,39 @@ export function useClientDRE(month: string, year: string) {
       const startDate = `${year}-${month}-01`;
       const endDate = format(endOfMonth(parseISO(startDate)), 'yyyy-MM-dd');
 
-      const fetchTable = async (table: string, filters?: Record<string, any>) => {
-        let query = supabase.from(table as any).select('*');
-        if (filters) {
-          Object.entries(filters).forEach(([key, value]) => {
-            if (key === 'gte') {
-              Object.entries(value as any).forEach(([col, val]) => { query = query.gte(col, val as any); });
-            } else if (key === 'lte') {
-              Object.entries(value as any).forEach(([col, val]) => { query = query.lte(col, val as any); });
-            } else {
-              query = query.eq(key, value);
-            }
-          });
-        }
-        const result = await query;
-        return (result.data || []) as any[];
-      };
-
       const [
-        transactions, personnel, taxes, allocations, clients,
-        rulesData, profilesData, userRolesData, checkoutLogsData, meetingsData, dealsData,
+        transactionsResult,
+        personnelResult,
+        taxesResult,
+        allocationsResult,
+        clientsResult,
+        rawCommissionData,
       ] = await Promise.all([
-        fetchTable('financial_transactions', { gte: { expected_date: startDate }, lte: { expected_date: endDate } }),
-        fetchTable('personnel_costs'),
-        fetchTable('taxes', { gte: { reference_month: startDate }, lte: { reference_month: endDate } }),
-        fetchTable('personnel_client_allocations'),
-        fetchTable('clients'),
-        // Insumos de comissão (mesma base do resto do Financeiro).
-        fetchTable('commission_rules', { is_active: true }),
-        fetchTable('profiles', { is_approved: true }),
-        fetchTable('user_roles'),
-        fetchTable('daily_checkin_logs', { gte: { log_date: startDate }, lte: { log_date: endDate } }),
-        fetchTable('meetings', {
-          gte: { scheduled_at: `${startDate}T00:00:00${TZ_OFFSET}` },
-          lte: { scheduled_at: `${endDate}T23:59:59${TZ_OFFSET}` },
-        }),
-        fetchTable('pipedrive_deals', { status: 'won', gte: { won_date: startDate }, lte: { won_date: endDate } }),
+        supabase
+          .from('financial_transactions')
+          .select('*')
+          .gte('expected_date', startDate)
+          .lte('expected_date', endDate),
+        supabase.from('personnel_costs').select('*'),
+        supabase.from('taxes').select('*').gte('reference_month', startDate).lte('reference_month', endDate),
+        supabase.from('personnel_client_allocations').select('*'),
+        supabase.from('clients').select('*'),
+        fetchRawCommissionData(startDate, endDate),
       ]);
+
+      const transactions = transactionsResult.data ?? [];
+      const personnel = personnelResult.data ?? [];
+      const taxes = taxesResult.data ?? [];
+      const allocations = allocationsResult.data ?? [];
+      const clients = clientsResult.data ?? [];
 
       const clientName = (id: string | null): string => {
         if (!id) return OVERHEAD_LABEL;
-        const c = clients.find((c: any) => c.id === id);
+        const c = clients.find((c) => c.id === id);
         return c?.name || 'Cliente';
       };
       const profileName = (id: string): string => {
-        const p = profilesData.find((p: any) => p.id === id);
+        const p = rawCommissionData.profiles.find((profile) => profile.id === id);
         return p?.full_name || p?.email || 'Pessoa';
       };
 
@@ -151,14 +136,14 @@ export function useClientDRE(month: string, year: string) {
       }
 
       // 2) Custo de pessoal: custo mensal do usuário rateado pelo % alocado.
-      const costByUser = latestEffective<any>(personnel, (r) => r.user_id, endDate);
+      const costByUser = latestEffective(personnel, (r) => r.user_id, endDate);
       const userMonthlyCost = (userId: string): number => {
         const p = costByUser.get(userId);
         if (!p) return 0;
         return (Number(p.fixed_salary) || 0) + (Number(p.benefits) || 0) + (Number(p.other_fixed_costs) || 0);
       };
       // Alocações vigentes por (user, client).
-      const allocLatest = latestEffective<any>(
+      const allocLatest = latestEffective(
         allocations, (r) => `${r.user_id}|${r.client_id}`, endDate,
       );
       // Agrupa alocações por usuário.
@@ -195,18 +180,10 @@ export function useClientDRE(month: string, year: string) {
       }
 
       // 3) Comissões por cliente (a partir dos detalhes por atividade).
-      const raw: RawCommissionData = {
-        rules: (rulesData as any[]).map(normalizeRule),
-        profiles: profilesData.map((p: any) => ({
-          id: p.id, email: p.email, full_name: p.full_name, is_active: normalizeIsActive(p.is_active),
-        })),
-        userRoles: userRolesData,
-        checkoutLogs: checkoutLogsData,
-        meetings: meetingsData,
-        deals: dealsData,
+      const summaries: UserCommissionSummary[] = computeCommissions({
+        ...rawCommissionData,
         clients,
-      };
-      const summaries: UserCommissionSummary[] = computeCommissions(raw, { ...rates });
+      }, { ...rates });
       for (const uc of summaries) {
         const perClient: Record<string, number> = {};
         const push = (cid: string, v: number) => { perClient[cid || ''] = (perClient[cid || ''] || 0) + v; };

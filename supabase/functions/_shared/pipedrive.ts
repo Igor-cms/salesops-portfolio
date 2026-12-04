@@ -1,5 +1,29 @@
 // Shared helpers for Pipedrive Edge Functions.
 
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+export type PipedriveSupabaseClient = SupabaseClient;
+export type PipedriveEntityPayload = Record<string, unknown> & {
+  id: number | string;
+};
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isPipedriveEntityPayload(value: unknown): value is PipedriveEntityPayload {
+  return isRecord(value) && (typeof value.id === 'number' || typeof value.id === 'string');
+}
+
+export function asPipedriveEntityPayload(value: unknown): PipedriveEntityPayload | null {
+  return isPipedriveEntityPayload(value) ? value : null;
+}
+
+function valueToString(value: unknown): string | null {
+  if (typeof value === 'string' || typeof value === 'number') return value.toString();
+  return null;
+}
+
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -173,8 +197,8 @@ export function idOf(value: unknown): string | null {
   return null;
 }
 
-function toIso(value: string | null | undefined): string | null {
-  return parsePipedriveDate(value)?.toISOString() ?? null;
+function toIso(value: unknown): string | null {
+  return typeof value === 'string' ? parsePipedriveDate(value)?.toISOString() ?? null : null;
 }
 
 export function mapDealToRow(
@@ -277,36 +301,35 @@ export function mapDealToRow(
 // quando a entidade suporta campos customizados, custom_fields.
 // ---------------------------------------------------------------------------
 
-// deno-lint-ignore no-explicit-any
-type AnyPayload = Record<string, any>;
-
-function primaryOf(
-  arr: Array<{ value: string; primary?: boolean }> | null | undefined,
-): string | null {
-  if (!Array.isArray(arr) || arr.length === 0) return null;
-  return arr.find((e) => e?.primary)?.value ?? arr[0]?.value ?? null;
+function primaryOf(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  const entries = value as unknown[];
+  const primary = entries.find((entry) => isRecord(entry) && entry.primary === true);
+  const candidate = isRecord(primary) ? primary.value : undefined;
+  const first = isRecord(entries[0]) ? entries[0].value : undefined;
+  return typeof candidate === 'string' ? candidate : typeof first === 'string' ? first : null;
 }
 
-export function mapPersonToRow(person: AnyPayload, clientId: string) {
+export function mapPersonToRow(person: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: person.id.toString(),
     name: person.name ?? null,
     first_name: person.first_name ?? null,
     last_name: person.last_name ?? null,
-    emails: Array.isArray(person.email) ? person.email : null,
-    phones: Array.isArray(person.phone) ? person.phone : null,
+    emails: Array.isArray(person.email) ? (person.email as unknown[]) : null,
+    phones: Array.isArray(person.phone) ? (person.phone as unknown[]) : null,
     primary_email: primaryOf(person.email),
     primary_phone: primaryOf(person.phone),
     org_pipedrive_id: idOf(person.org_id),
     owner_id: idOf(person.owner_id),
     owner_email:
-      person.owner_id && typeof person.owner_id === 'object'
+      isRecord(person.owner_id)
         ? (person.owner_id.email ?? null)
         : null,
-    label_ids: person.label != null ? person.label.toString() : null,
+    label_ids: valueToString(person.label),
     label: null, // resolvido via pipedrive_fields quando necessario
-    visible_to: person.visible_to != null ? person.visible_to.toString() : null,
+    visible_to: valueToString(person.visible_to),
     marketing_status: person.marketing_status ?? null,
     open_deals_count: person.open_deals_count ?? 0,
     won_deals_count: person.won_deals_count ?? 0,
@@ -323,7 +346,7 @@ export function mapPersonToRow(person: AnyPayload, clientId: string) {
   };
 }
 
-export function mapNoteToRow(note: AnyPayload, clientId: string) {
+export function mapNoteToRow(note: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: note.id.toString(),
@@ -331,9 +354,9 @@ export function mapNoteToRow(note: AnyPayload, clientId: string) {
     deal_pipedrive_id: idOf(note.deal_id),
     person_pipedrive_id: idOf(note.person_id),
     org_pipedrive_id: idOf(note.org_id),
-    lead_pipedrive_id: note.lead_id != null ? note.lead_id.toString() : null,
+    lead_pipedrive_id: valueToString(note.lead_id),
     user_id: idOf(note.user_id),
-    user_name: note.user?.name ?? null,
+    user_name: isRecord(note.user) ? note.user.name ?? null : null,
     pinned_to_deal: note.pinned_to_deal_flag === true,
     pinned_to_person: note.pinned_to_person_flag === true,
     pinned_to_organization: note.pinned_to_organization_flag === true,
@@ -345,7 +368,7 @@ export function mapNoteToRow(note: AnyPayload, clientId: string) {
   };
 }
 
-export function mapActivityToRow(activity: AnyPayload, clientId: string) {
+export function mapActivityToRow(activity: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: activity.id.toString(),
@@ -363,21 +386,21 @@ export function mapActivityToRow(activity: AnyPayload, clientId: string) {
     org_pipedrive_id: idOf(activity.org_id),
     owner_id: idOf(activity.user_id ?? activity.owner_id),
     owner_email:
-      activity.assigned_to_user_id && typeof activity.assigned_to_user_id === 'object'
+      isRecord(activity.assigned_to_user_id)
         ? (activity.assigned_to_user_id.email ?? null)
         : (activity.owner_email ?? null),
     busy_flag: activity.busy_flag ?? null,
     marked_as_done_time: toIso(activity.marked_as_done_time),
     active_flag: activity.active_flag !== false,
-    participants: Array.isArray(activity.participants) ? activity.participants : null,
-    attendees: Array.isArray(activity.attendees) ? activity.attendees : null,
+    participants: Array.isArray(activity.participants) ? (activity.participants as unknown[]) : null,
+    attendees: Array.isArray(activity.attendees) ? (activity.attendees as unknown[]) : null,
     raw: activity,
     pipedrive_add_time: toIso(activity.add_time),
     pipedrive_update_time: toIso(activity.update_time),
   };
 }
 
-export function mapOrganizationToRow(org: AnyPayload, clientId: string) {
+export function mapOrganizationToRow(org: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: org.id.toString(),
@@ -389,10 +412,10 @@ export function mapOrganizationToRow(org: AnyPayload, clientId: string) {
     cc_email: org.cc_email ?? null,
     owner_id: idOf(org.owner_id),
     owner_email:
-      org.owner_id && typeof org.owner_id === 'object' ? (org.owner_id.email ?? null) : null,
-    label_ids: org.label != null ? org.label.toString() : null,
+      isRecord(org.owner_id) ? (org.owner_id.email ?? null) : null,
+    label_ids: valueToString(org.label),
     label: null,
-    visible_to: org.visible_to != null ? org.visible_to.toString() : null,
+    visible_to: valueToString(org.visible_to),
     people_count: org.people_count ?? 0,
     open_deals_count: org.open_deals_count ?? 0,
     won_deals_count: org.won_deals_count ?? 0,
@@ -408,7 +431,7 @@ export function mapOrganizationToRow(org: AnyPayload, clientId: string) {
   };
 }
 
-export function mapUserToRow(user: AnyPayload, clientId: string) {
+export function mapUserToRow(user: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: user.id.toString(),
@@ -425,7 +448,7 @@ export function mapUserToRow(user: AnyPayload, clientId: string) {
   };
 }
 
-export function mapLeadToRow(lead: AnyPayload, clientId: string) {
+export function mapLeadToRow(lead: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: lead.id.toString(), // leads usam UUID na API
@@ -433,13 +456,13 @@ export function mapLeadToRow(lead: AnyPayload, clientId: string) {
     owner_id: idOf(lead.owner_id),
     person_pipedrive_id: idOf(lead.person_id),
     org_pipedrive_id: idOf(lead.organization_id),
-    amount: lead.value?.amount ?? null,
-    currency: lead.value?.currency ?? null,
+    amount: isRecord(lead.value) ? lead.value.amount ?? null : null,
+    currency: isRecord(lead.value) ? lead.value.currency ?? null : null,
     expected_close_date: lead.expected_close_date ?? null,
     label_ids: Array.isArray(lead.label_ids) ? lead.label_ids : null,
     source_name: lead.source_name ?? null,
     origin: lead.origin ?? null,
-    channel: lead.channel != null ? lead.channel.toString() : null,
+    channel: valueToString(lead.channel),
     was_seen: lead.was_seen === true,
     is_archived: lead.is_archived === true,
     custom_fields: extractCustomFields(lead),
@@ -449,7 +472,7 @@ export function mapLeadToRow(lead: AnyPayload, clientId: string) {
   };
 }
 
-export function mapFileToRow(file: AnyPayload, clientId: string) {
+export function mapFileToRow(file: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: file.id.toString(),
@@ -462,7 +485,7 @@ export function mapFileToRow(file: AnyPayload, clientId: string) {
     person_pipedrive_id: idOf(file.person_id),
     org_pipedrive_id: idOf(file.org_id),
     activity_pipedrive_id: idOf(file.activity_id),
-    lead_pipedrive_id: file.lead_id != null ? file.lead_id.toString() : null,
+    lead_pipedrive_id: valueToString(file.lead_id),
     active_flag: file.active_flag !== false,
     raw: file,
     pipedrive_add_time: toIso(file.add_time),
@@ -470,7 +493,7 @@ export function mapFileToRow(file: AnyPayload, clientId: string) {
   };
 }
 
-export function mapProductToRow(product: AnyPayload, clientId: string) {
+export function mapProductToRow(product: PipedriveEntityPayload, clientId: string) {
   return {
     client_id: clientId,
     pipedrive_id: product.id.toString(),
@@ -479,7 +502,7 @@ export function mapProductToRow(product: AnyPayload, clientId: string) {
     unit: product.unit ?? null,
     prices: Array.isArray(product.prices) ? product.prices : null,
     owner_id: idOf(product.owner_id),
-    visible_to: product.visible_to != null ? product.visible_to.toString() : null,
+    visible_to: valueToString(product.visible_to),
     active_flag: product.active_flag !== false,
     custom_fields: extractCustomFields(product),
     raw: product,
@@ -503,8 +526,7 @@ const FIELD_ENDPOINTS: Array<{ entity: string; endpoint: string }> = [
 ];
 
 export async function syncPipedriveFields(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   apiKey: string,
 ): Promise<{ upserted: number; calls: number }> {
@@ -512,7 +534,7 @@ export async function syncPipedriveFields(
   let calls = 0;
   for (const { entity, endpoint } of FIELD_ENDPOINTS) {
     try {
-      const fields: AnyPayload[] = [];
+      const fields: PipedriveEntityPayload[] = [];
       let start = 0;
       while (true) {
         const url = `https://api.pipedrive.com/v1/${endpoint}?api_token=${apiKey}&start=${start}&limit=500`;
@@ -529,7 +551,7 @@ export async function syncPipedriveFields(
           client_id: clientId,
           entity,
           field_key: f.key,
-          pipedrive_id: f.id != null ? f.id.toString() : null,
+          pipedrive_id: valueToString(f.id),
           name: f.name ?? null,
           field_type: f.field_type ?? null,
           options: Array.isArray(f.options) ? f.options : null,
@@ -641,8 +663,7 @@ export function resolveLabelNames(
 // buildStageNameMap: le pipedrive_stages do cliente e devolve Map(stage_id ->
 // nome). Permite resolver o nome da etapa sem chamada extra ao Pipedrive.
 export async function buildStageNameMap(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
@@ -664,8 +685,7 @@ export async function buildStageNameMap(
 // Map(label_id -> nome). Usado por caminhos que preferem o dicionario do DB
 // (ex: criacao manual de deal) em vez de bater no /v1/dealFields.
 export async function buildLabelNameMapFromDb(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
@@ -687,8 +707,7 @@ export async function buildLabelNameMapFromDb(
 // (onConflict client_id,pipedrive_id). Aceita o Map (id->nome) ou as options
 // cruas (com color). Nao lanca em erro de upsert; apenas loga.
 export async function upsertLabelDictionary(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   options: Map<string, string> | DealFieldOption[],
 ): Promise<void> {
@@ -735,8 +754,7 @@ export type OrgEmailStatus =
   | 'error';
 
 export interface BackfillOrgEmailArgs {
-  // deno-lint-ignore no-explicit-any
-  supabase: any;
+  supabase: PipedriveSupabaseClient;
   clientId: string;
   pipedriveApiKey: string;
   orgPipedriveId: number | string | null | undefined;
@@ -752,8 +770,7 @@ export interface BackfillOrgEmailResult {
 // resolveOrgEmailFieldKey discovers the organization email field by name.
 // It checks the local mirror first, then falls back to the live Pipedrive API.
 export async function resolveOrgEmailFieldKey(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: PipedriveSupabaseClient,
   clientId: string,
   pipedriveApiKey: string,
 ): Promise<string | null> {

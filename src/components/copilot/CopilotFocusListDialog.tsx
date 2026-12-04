@@ -51,7 +51,7 @@ export function CopilotFocusListDialog({
     queryFn: async () => {
       const achados = new Set<string>();
       for (let i = 0; i < dealIds.length; i += 100) {
-        const { data } = await (supabase as any)
+        const { data } = await supabase
           .from('copilot_suggestions')
           .select('deal_pipedrive_id')
           .eq('client_id', clientId)

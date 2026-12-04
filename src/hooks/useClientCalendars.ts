@@ -11,21 +11,32 @@ export interface ClientCalendar {
   needsReconnect: boolean;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 async function fetchClientCalendars(): Promise<ClientCalendar[]> {
-  const { data, error } = await supabase.functions.invoke('calendar-booking', {
+  const { data, error } = await supabase.functions.invoke<unknown>('calendar-booking', {
     body: { action: 'get_client_calendars' }
   });
 
   if (error) throw error;
 
-  return (data?.clientCalendars || []).map((c: any) => ({
-    id: c.id,
-    name: c.name,
-    google_calendar_email: c.email,
-    isConnected: c.isConnected ?? false,
-    isExpired: c.isExpired ?? false,
-    needsReconnect: c.needsReconnect ?? false
-  }));
+  if (!isRecord(data) || !Array.isArray(data.clientCalendars)) return [];
+
+  return data.clientCalendars.flatMap((calendar: unknown) => {
+    if (!isRecord(calendar) || typeof calendar.id !== "string" || typeof calendar.name !== "string") {
+      return [];
+    }
+    return [{
+      id: calendar.id,
+      name: calendar.name,
+      google_calendar_email: typeof calendar.email === "string" ? calendar.email : null,
+      isConnected: calendar.isConnected === true,
+      isExpired: calendar.isExpired === true,
+      needsReconnect: calendar.needsReconnect === true,
+    }];
+  });
 }
 
 /**

@@ -49,13 +49,13 @@ export function NextMonthPlanner({ clientId, pipelineId, window: rateWindow, cur
     queryKey: ['next-month-targets', clientId, nextYear, nextMonth],
     queryFn: async () => {
       const [funnelRes, planningRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('pipeline_monthly_targets')
           .select('pipeline_pipedrive_id, revenue_target')
           .eq('client_id', clientId)
           .eq('year', nextYear)
           .eq('month', nextMonth),
-        (supabase as any)
+        supabase
           .from('monthly_planning')
           .select('id, revenue_target')
           .eq('client_id', clientId)
@@ -143,7 +143,7 @@ export function NextMonthPlanner({ clientId, pipelineId, window: rateWindow, cur
   const saveFunnelTarget = async (value: number) => {
     setSavingFunnel(true);
     try {
-      const { error } = await (supabase as any).from('pipeline_monthly_targets').upsert(
+      const { error } = await supabase.from('pipeline_monthly_targets').upsert(
         {
           client_id: clientId,
           pipeline_pipedrive_id: pipelineId,
@@ -167,15 +167,15 @@ export function NextMonthPlanner({ clientId, pipelineId, window: rateWindow, cur
   const saveAccountTarget = async () => {
     setSavingAccount(true);
     try {
-      const { data: allFunnels, error: fetchError } = await (supabase as any)
+      const { data: allFunnels, error: fetchError } = await supabase
         .from('pipeline_monthly_targets')
         .select('revenue_target')
         .eq('client_id', clientId)
         .eq('year', nextYear)
         .eq('month', nextMonth);
       if (fetchError) throw fetchError;
-      const total = (allFunnels || []).reduce((a: number, r: any) => a + Number(r.revenue_target || 0), 0);
-      const { error } = await (supabase as any).from('monthly_planning').upsert(
+      const total = (allFunnels || []).reduce((a, r) => a + Number(r.revenue_target || 0), 0);
+      const { error } = await supabase.from('monthly_planning').upsert(
         { client_id: clientId, year: nextYear, month: nextMonth, revenue_target: total },
         { onConflict: 'client_id,year,month' },
       );
@@ -202,7 +202,7 @@ export function NextMonthPlanner({ clientId, pipelineId, window: rateWindow, cur
   }
 
   const funnelTargetExisting = nextTargets?.funnelTargets.find(
-    (t: any) => t.pipeline_pipedrive_id === pipelineId,
+    (t) => t.pipeline_pipedrive_id === pipelineId,
   )?.revenue_target;
 
   return (

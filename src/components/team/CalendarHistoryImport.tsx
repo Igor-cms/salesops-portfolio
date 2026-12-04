@@ -46,6 +46,52 @@ interface ClientCalendar {
   isExpired: boolean;
 }
 
+interface CalendarImportBody {
+  action: 'import_calendar_history';
+  clientId: string;
+  startDate: string;
+  endDate: string;
+  calendarSource: 'rep' | 'client';
+  scheduledByUserId?: string;
+  calendarClientId?: string;
+}
+
+interface CalendarImportResult {
+  imported: number;
+  importedIds: string[];
+  totalEventsFound: number;
+  uniqueCompaniesFound: number;
+  skippedExisting: number;
+  conflicts?: Array<{
+    companyName: string;
+    companyEmail: string | null;
+    newClientId: string;
+    newClientName: string;
+    existingAssignments: Array<{
+      id: string;
+      clientId: string;
+      clientName: string;
+      scheduledByUserId: string;
+    }>;
+  }>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCalendarImportResult(value: unknown): value is CalendarImportResult {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.imported === 'number' &&
+    Array.isArray(value.importedIds) &&
+    value.importedIds.every(id => typeof id === 'string') &&
+    typeof value.totalEventsFound === 'number' &&
+    typeof value.uniqueCompaniesFound === 'number' &&
+    typeof value.skippedExisting === 'number'
+  );
+}
+
 interface CalendarHistoryImportProps {
   salesReps: SalesRep[];
   clients: Client[];
@@ -184,7 +230,7 @@ export function CalendarHistoryImport({ salesReps, clients, onImportComplete }: 
     setImportResult(null);
 
     try {
-      const body: any = {
+      const body: CalendarImportBody = {
         action: 'import_calendar_history',
         clientId: selectedTargetClient,
         startDate: format(startDate, 'yyyy-MM-dd'),
@@ -206,13 +252,18 @@ export function CalendarHistoryImport({ salesReps, clients, onImportComplete }: 
 
       if (error) throw error;
 
-      if (data.error) {
-        toast.error(data.error);
+      const response: unknown = data;
+      if (isRecord(response) && typeof response.error === 'string') {
+        toast.error(response.error);
         return;
       }
 
-      setImportResult(data);
-      toast.success(`${data.imported} empresas importadas com sucesso`);
+      if (!isCalendarImportResult(response)) {
+        throw new Error('Resposta inesperada ao importar o histórico');
+      }
+
+      setImportResult(response);
+      toast.success(`${response.imported} empresas importadas com sucesso`);
       onImportComplete();
     } catch (error) {
       console.error('Error importing calendar history:', error);

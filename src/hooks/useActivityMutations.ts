@@ -40,7 +40,7 @@ export function useActivityMutations(clientId: string) {
 
       toast.success(data.done ? 'Atividade marcada como feita!' : 'Atividade reaberta!');
       return true;
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error marking activity as done:', error);
       toast.error('Erro ao atualizar atividade');
       return false;
@@ -69,7 +69,7 @@ export function useActivityMutations(clientId: string) {
 
       toast.success('Atividade criada com sucesso!');
       return data.activity;
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error creating activity:', error);
       toast.error('Erro ao criar atividade');
       return null;
@@ -98,7 +98,7 @@ export function useActivityMutations(clientId: string) {
 
       toast.success('Atividade atualizada!');
       return true;
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error updating activity:', error);
       toast.error('Erro ao atualizar atividade');
       return false;
@@ -123,7 +123,7 @@ export function useActivityMutations(clientId: string) {
 
       toast.success('Atividade excluída!');
       return true;
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error deleting activity:', error);
       toast.error('Erro ao excluir atividade');
       return false;

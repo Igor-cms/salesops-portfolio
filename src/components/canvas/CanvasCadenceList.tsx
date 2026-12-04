@@ -89,6 +89,14 @@ const ACTION_TYPES = [
   { value: 'social_touch', label: 'Toque Social' },
 ];
 
+function getErrorDetails(error: unknown): { code: string | null; message: string } {
+  if (typeof error !== 'object' || error === null) return { code: null, message: '' };
+  return {
+    code: 'code' in error && typeof error.code === 'string' ? error.code : null,
+    message: 'message' in error && typeof error.message === 'string' ? error.message : '',
+  };
+}
+
 const getChannelIcon = (channel: string) => {
   const ch = CHANNELS.find(c => c.value === channel);
   return ch?.icon || Mail;
@@ -107,7 +115,8 @@ export function CanvasCadenceList({ canvasId, clientId, pipelineId }: CanvasCade
   const toggleStepExpand = (id: string) => {
     setExpandedStepIds(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
@@ -146,13 +155,14 @@ export function CanvasCadenceList({ canvasId, clientId, pipelineId }: CanvasCade
     setLoading(true);
     try {
       // Fetch canvas stage configs
-      let { data: stagesData, error: stagesError } = await supabase
+      const { data: fetchedStages, error: stagesError } = await supabase
         .from('canvas_stage_config')
         .select('id, stage_name, stage_order')
         .eq('canvas_id', canvasId)
         .order('stage_order', { ascending: true });
 
       if (stagesError) throw stagesError;
+      let stagesData = fetchedStages;
 
       // If no canvas stages configured, auto-create from pipedrive_stages
       if (!stagesData || stagesData.length === 0) {
@@ -190,7 +200,7 @@ export function CanvasCadenceList({ canvasId, clientId, pipelineId }: CanvasCade
         .from('canvas_cadence_flows')
         .select('*')
         .eq('canvas_id', canvasId)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('created_at', { ascending: true });
 
       if (flowsError) throw flowsError;
@@ -262,9 +272,10 @@ export function CanvasCadenceList({ canvasId, clientId, pipelineId }: CanvasCade
       setNewFlow({ name: '', description: '', target_stage_id: '' });
       setShowNewFlowDialog(false);
       toast.success('Fluxo de cadência criado!');
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error creating flow:', error);
-      if (error?.code === '23503' && error?.message?.includes('target_stage_id')) {
+      const details = getErrorDetails(error);
+      if (details.code === '23503' && details.message.includes('target_stage_id')) {
         toast.error('Etapa do funil inválida. Selecione uma etapa configurada e tente novamente.');
       } else {
         toast.error('Erro ao criar fluxo');

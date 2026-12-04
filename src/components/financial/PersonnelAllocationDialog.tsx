@@ -9,9 +9,19 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
 import { format, endOfMonth, startOfMonth } from 'date-fns';
+import { getErrorMessage, type FinancialDatabase } from './financialDatabase';
 
 interface ClientRef { id: string; name: string; }
 interface ProfileRef { id: string; full_name: string | null; email: string; }
+
+interface PersonnelAllocationRow {
+  user_id: string;
+  client_id: string;
+  allocation_percent: number;
+  effective_from: string;
+}
+
+const db = supabase as unknown as FinancialDatabase;
 
 interface Props {
   open: boolean;
@@ -39,14 +49,14 @@ export function PersonnelAllocationDialog({
     setLoading(true);
     (async () => {
       // Pega a alocação vigente (maior effective_from <= fim do mês) por cliente.
-      const { data } = await (supabase as any)
-        .from('personnel_client_allocations')
+      const { data } = await db
+        .from<PersonnelAllocationRow>('personnel_client_allocations')
         .select('client_id, allocation_percent, effective_from')
         .eq('user_id', profile.id)
         .lte('effective_from', monthEnd)
         .order('effective_from', { ascending: false });
       const latest: Record<string, string> = {};
-      (data || []).forEach((row: any) => {
+      (data || []).forEach((row) => {
         if (latest[row.client_id] === undefined) {
           latest[row.client_id] = String(Number(row.allocation_percent) || 0);
         }
@@ -77,8 +87,8 @@ export function PersonnelAllocationDialog({
         }));
 
       if (toUpsert.length > 0) {
-        const { error } = await (supabase as any)
-          .from('personnel_client_allocations')
+        const { error } = await db
+          .from<PersonnelAllocationRow>('personnel_client_allocations')
           .upsert(toUpsert, { onConflict: 'user_id,client_id,effective_from' });
         if (error) throw error;
       }
@@ -87,8 +97,8 @@ export function PersonnelAllocationDialog({
         .filter(([, v]) => (parseFloat(v) || 0) <= 0)
         .map(([client_id]) => client_id);
       if (zeroClientIds.length > 0) {
-        await (supabase as any)
-          .from('personnel_client_allocations')
+        await db
+          .from<PersonnelAllocationRow>('personnel_client_allocations')
           .delete()
           .eq('user_id', profile.id)
           .eq('effective_from', effectiveFrom)
@@ -98,8 +108,8 @@ export function PersonnelAllocationDialog({
       toast({ title: 'Alocação salva', description: `Vigente a partir de ${effectiveFrom}.` });
       onOpenChange(false);
       onSaved();
-    } catch (error: any) {
-      toast({ title: 'Erro ao salvar alocação', description: error.message, variant: 'destructive' });
+    } catch (error: unknown) {
+      toast({ title: 'Erro ao salvar alocação', description: getErrorMessage(error), variant: 'destructive' });
     } finally {
       setSaving(false);
     }

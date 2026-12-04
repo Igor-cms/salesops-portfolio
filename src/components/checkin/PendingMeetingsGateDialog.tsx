@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState } from "react";
 import {
   Dialog,
@@ -63,7 +62,7 @@ export function PendingMeetingsGateDialog({
       for (const [meetingId, newStatus] of entries) {
         const { error } = await supabase
           .from("meetings")
-          .update({ status: newStatus } as any)
+          .update({ status: newStatus })
           .eq("id", meetingId);
         if (error) throw error;
       }

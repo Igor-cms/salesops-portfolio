@@ -20,7 +20,7 @@ const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorProps>(
     const markdownToHtml = (text: string): string => {
       if (!text) return '';
       
-      let html = text
+      const html = text
         // Escape HTML first
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -39,7 +39,7 @@ const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorProps>(
     const htmlToMarkdown = (html: string): string => {
       if (!html) return '';
       
-      let text = html
+      const text = html
         // Handle line breaks
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<div>/gi, '\n')

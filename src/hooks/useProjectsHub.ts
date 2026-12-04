@@ -6,12 +6,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import type { TaskNode } from '@/lib/projectProgress';
+import type { CustomTableClient } from './dbTypeBoundary';
 
-// As tabelas ainda não estão no types.ts gerado, então o client não conhece
-// os nomes nem as colunas: o any aqui é a fronteira dessa lacuna, e os tipos
-// voltam a valer nos retornos de cada hook abaixo.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as CustomTableClient;
 
 export type ProjectStatus = 'futuro' | 'ativo' | 'pausado' | 'concluido';
 export type ProjectPriority = 'alta' | 'media' | 'baixa' | 'indefinida';
@@ -98,7 +95,7 @@ export function useProjects() {
     queryKey: KEY.projects,
     queryFn: async (): Promise<Project[]> => {
       const { data, error } = await db
-        .from('projects')
+        .from<Project>('projects')
         .select('*')
         .order('position')
         .order('created_at');
@@ -112,7 +109,7 @@ export function useProjectMembers() {
   return useQuery({
     queryKey: KEY.members,
     queryFn: async (): Promise<ProjectMember[]> => {
-      const { data, error } = await db.from('project_members').select('*');
+      const { data, error } = await db.from<ProjectMember>('project_members').select('*');
       if (error) throw error;
       return data ?? [];
     },
@@ -124,7 +121,7 @@ export function useProjectTasks() {
     queryKey: KEY.tasks,
     queryFn: async (): Promise<ProjectTask[]> => {
       const { data, error } = await db
-        .from('project_tasks')
+        .from<ProjectTask>('project_tasks')
         .select('id, project_id, parent_id, title, done, position')
         .order('position');
       if (error) throw error;
@@ -142,17 +139,17 @@ export function useTeamPeople() {
     queryFn: async (): Promise<TeamPerson[]> => {
       const [profilesRes, clientRolesRes] = await Promise.all([
         db
-          .from('profiles')
+          .from<TeamPerson & { is_active: unknown }>('profiles')
           .select('id, full_name, email, is_active')
           .eq('is_approved', true)
           .order('full_name'),
-        db.from('user_roles').select('user_id').eq('role', 'client'),
+        db.from<{ user_id: string }>('user_roles').select('user_id').eq('role', 'client'),
       ]);
       if (profilesRes.error) throw profilesRes.error;
       const clientIds = new Set(
-        ((clientRolesRes.data ?? []) as { user_id: string }[]).map((r) => r.user_id),
+        (clientRolesRes.data ?? []).map((r) => r.user_id),
       );
-      return ((profilesRes.data ?? []) as (TeamPerson & { is_active: unknown })[])
+      return (profilesRes.data ?? [])
         .filter((p) => !clientIds.has(p.id))
         .filter((p) => p.is_active !== false && p.is_active !== 'false')
         .map(({ id, full_name, email }) => ({ id, full_name, email }));
@@ -178,10 +175,11 @@ export function useSaveProject() {
       const { id, ...fields } = input;
       const patch = { ...fields, updated_at: new Date().toISOString() };
       const q = id
-        ? db.from('projects').update(patch).eq('id', id)
-        : db.from('projects').insert(patch);
+        ? db.from<Project>('projects').update(patch).eq('id', id)
+        : db.from<Project>('projects').insert(patch);
       const { data, error } = await q.select().single();
       if (error) throw error;
+      if (!data) throw new Error('Project save returned no row');
       return data;
     },
     onSuccess: invalidate,
@@ -192,7 +190,7 @@ export function useDeleteProject() {
   const invalidate = useInvalidate(KEY.projects, KEY.members, KEY.tasks);
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await db.from('projects').delete().eq('id', id);
+      const { error } = await db.from<Project>('projects').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -209,13 +207,13 @@ export function useSaveMembers() {
       members: { user_id: string; hours: number; cadence: AllocationCadence }[];
     }) => {
       const { error: delError } = await db
-        .from('project_members')
+        .from<ProjectMember>('project_members')
         .delete()
         .eq('project_id', input.projectId);
       if (delError) throw delError;
       if (input.members.length > 0) {
         const { error } = await db
-          .from('project_members')
+          .from<ProjectMember>('project_members')
           .insert(input.members.map((m) => ({ ...m, project_id: input.projectId })));
         if (error) throw error;
       }
@@ -237,8 +235,8 @@ export function useSaveTask() {
     }) => {
       const { id, ...fields } = input;
       const q = id
-        ? db.from('project_tasks').update(fields).eq('id', id)
-        : db.from('project_tasks').insert(fields);
+        ? db.from<ProjectTask>('project_tasks').update(fields).eq('id', id)
+        : db.from<ProjectTask>('project_tasks').insert(fields);
       const { error } = await q;
       if (error) throw error;
     },
@@ -251,7 +249,7 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: async (id: string) => {
       // Filhos caem por ON DELETE CASCADE.
-      const { error } = await db.from('project_tasks').delete().eq('id', id);
+      const { error } = await db.from<ProjectTask>('project_tasks').delete().eq('id', id);
       if (error) throw error;
     },
     onSuccess: invalidate,
@@ -264,7 +262,7 @@ export function useReorderProjects() {
   return useMutation({
     mutationFn: async (ordered: { id: string; position: number }[]) => {
       for (const { id, position } of ordered) {
-        const { error } = await db.from('projects').update({ position }).eq('id', id);
+        const { error } = await db.from<Project>('projects').update({ position }).eq('id', id);
         if (error) throw error;
       }
     },
@@ -278,7 +276,7 @@ export function useReorderTasks() {
   return useMutation({
     mutationFn: async (ordered: { id: string; position: number }[]) => {
       for (const { id, position } of ordered) {
-        const { error } = await db.from('project_tasks').update({ position }).eq('id', id);
+        const { error } = await db.from<ProjectTask>('project_tasks').update({ position }).eq('id', id);
         if (error) throw error;
       }
     },

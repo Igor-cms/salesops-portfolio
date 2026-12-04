@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState } from 'react';
 import { Sparkles, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,13 +6,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { CreateNoteInput, MeetingNoteSource } from '@/hooks/useMeetingNotes';
+import type { CreateNoteInput, MeetingNoteSource } from '@/hooks/useMeetingNotes';
 
 interface NewNoteFormProps {
   clients: Array<{ id: string; name: string }>;
   defaultClientId?: string;
   isProcessing: boolean;
   onSubmit: (input: CreateNoteInput) => void;
+}
+
+function isMeetingNoteSource(value: string): value is MeetingNoteSource {
+  return value === 'google_meet' || value === 'manual_note' || value === 'phone_call';
 }
 
 export default function NewNoteForm({ clients, defaultClientId, isProcessing, onSubmit }: NewNoteFormProps) {
@@ -58,7 +61,9 @@ export default function NewNoteForm({ clients, defaultClientId, isProcessing, on
           </div>
           <div className="space-y-1.5">
             <Label>Origem</Label>
-            <Select value={source} onValueChange={(v) => setSource(v as MeetingNoteSource)}>
+            <Select value={source} onValueChange={(value) => {
+              if (isMeetingNoteSource(value)) setSource(value);
+            }}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>

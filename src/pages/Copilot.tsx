@@ -72,14 +72,14 @@ function usePipedriveUsers(clientId: string | null | undefined, enabled: boolean
     queryKey: ['pipedrive-users', clientId],
     enabled: !!clientId && enabled,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_users')
         .select('pipedrive_id, name, email')
         .eq('client_id', clientId)
         .eq('active_flag', true)
         .order('name');
       if (error) throw error;
-      return (data || []) as { pipedrive_id: string; name: string | null; email: string | null }[];
+      return data || [];
     },
   });
 }
@@ -313,13 +313,13 @@ export default function Copilot() {
     if (!clientId || !capture.matched_deal_pipedrive_id) return;
     try {
       const [dealRes, sugRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('pipedrive_deals')
           .select('id, pipedrive_id, title, stage_id, person_pipedrive_id, org_pipedrive_id, next_activity_date, pipedrive_update_time, amount, currency, expected_close_date, owner_name')
           .eq('client_id', clientId)
           .eq('pipedrive_id', capture.matched_deal_pipedrive_id)
           .maybeSingle(),
-        (supabase as any)
+        supabase
           .from('copilot_suggestions')
           .select('id, situation_summary, suggested_message, next_activity, suggested_stage_id, intent, status')
           .eq('capture_id', capture.id)
@@ -508,7 +508,7 @@ export default function Copilot() {
               isManager={effectiveIsManager}
               pipelines={pipelines.map(p => ({ id: p.id, name: p.name }))}
               stages={stages}
-              people={(pipedriveUsers ?? []).map((u: any) => ({ id: u.user_id ?? u.id, label: u.name }))}
+              people={(pipedriveUsers ?? []).map((u) => ({ id: String(u.pipedrive_id), label: u.name }))}
               aplicado={focoAplicado}
               onAplicar={aplicarFoco}
               onLimpar={limparFoco}

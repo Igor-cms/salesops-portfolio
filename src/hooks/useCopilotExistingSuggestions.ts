@@ -22,7 +22,7 @@ export function useCopilotExistingSuggestions(
       const porDeal = new Map<string, CopilotSuggestion>();
       // .in() em blocos: a URL do PostgREST estoura com muitos ids.
       for (let i = 0; i < dealIds.length; i += 100) {
-        const { data, error } = await (supabase as any)
+        const { data, error } = await supabase
           .from('copilot_suggestions')
           .select('id, deal_pipedrive_id, situation_summary, suggested_message, final_message, next_activity, suggested_stage_id, status, created_at')
           .eq('client_id', clientId)

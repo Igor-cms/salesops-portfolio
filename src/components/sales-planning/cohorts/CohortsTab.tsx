@@ -17,6 +17,14 @@ interface Props {
 
 const MAX_COMPARE = 4;
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  return String(error);
+}
+
 export function CohortsTab({ clientId, pipelineId }: Props) {
   const [granularity, setGranularity] = useState<CohortPeriod>('monthly');
   const [syncing, setSyncing] = useState(false);
@@ -37,8 +45,8 @@ export function CohortsTab({ clientId, pipelineId }: Props) {
       if (error) throw error;
       toast.success('Histórico sincronizado');
       refetch();
-    } catch (err: any) {
-      toast.error('Erro ao sincronizar: ' + (err?.message ?? err));
+    } catch (err: unknown) {
+      toast.error('Erro ao sincronizar: ' + getErrorMessage(err));
     } finally {
       setSyncing(false);
     }

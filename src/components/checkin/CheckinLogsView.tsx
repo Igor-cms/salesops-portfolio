@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,6 +24,26 @@ interface CustomGoalAchieved {
   achieved: number;
 }
 
+interface CheckinTask {
+  id: string;
+  title: string;
+  type?: string;
+  selected?: boolean;
+  start_time?: string | null;
+  end_time?: string | null;
+  status?: string;
+  done_at?: string | null;
+}
+
+interface CheckinGoalTarget {
+  id: string;
+  goal_name: string;
+  goal_type: string;
+  daily_target: number;
+}
+
+type CheckoutEntry = CustomGoalAchieved | CheckinTask;
+
 interface CheckinLog {
   id: string;
   log_date: string;
@@ -41,9 +60,9 @@ interface CheckinLog {
   checkout_orders_achieved: number | null;
   checkout_comments: string | null;
   checkout_difference_explanation: string | null;
-  custom_goals_targets: any[];
-  checkout_custom_goals_achieved: CustomGoalAchieved[] | null;
-  priorities: any[] | null;
+  custom_goals_targets: CheckinGoalTarget[];
+  checkout_custom_goals_achieved: CheckoutEntry[] | null;
+  priorities: CheckinTask[] | null;
   selected_funnel_stages: string[] | null;
   manager_direction: string | null;
   manager_question: string | null;
@@ -149,7 +168,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
     const { data } = await supabase
       .from('clients')
       .select('id, name')
-      .eq('is_active', true as any);
+      .eq('is_active', true);
     
     if (data) {
       const clientMap = new Map<string, string>();
@@ -174,7 +193,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
         const { data } = await supabase
           .from('profiles')
           .select('id, full_name, email')
-          .eq('is_approved', true as any)
+          .eq('is_approved', true)
           .neq('is_active', 'false')
           .in('id', salesRepIds);
         profileList = data || [];
@@ -191,7 +210,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
           const { data } = await supabase
             .from('profiles')
             .select('id, full_name, email')
-            .eq('is_approved', true as any)
+            .eq('is_approved', true)
             .neq('is_active', 'false')
             .in('id', assignedIds);
           profileList = data || [];
@@ -259,9 +278,9 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
           return {
             ...log,
             client_name: clients.get(log.client_id) || 'Cliente desconhecido',
-            selected_funnel_stages: parseJsonField(log.selected_funnel_stages),
-            custom_goals_targets: parseJsonField(log.custom_goals_targets),
-            checkout_custom_goals_achieved: parseJsonField(log.checkout_custom_goals_achieved),
+            selected_funnel_stages: parseJsonField<string>(log.selected_funnel_stages),
+            custom_goals_targets: parseJsonField<CheckinGoalTarget>(log.custom_goals_targets),
+            checkout_custom_goals_achieved: parseJsonField<CheckoutEntry>(log.checkout_custom_goals_achieved),
           };
         }) as unknown as CheckinLog[];
         setLogs(logsWithClientNames);
@@ -275,7 +294,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
               .from('daily_checkin_goals')
               .select('user_id, client_id, id, goal_name, goal_type, daily_target, monthly_target, is_auto_calculated, sort_order, parent_goal_id')
               .in('user_id', logUserIds)
-              .eq('is_active', true as any)
+              .eq('is_active', true)
               .is('deleted_at', null)
               .order('sort_order', { ascending: true }),
             supabase
@@ -285,14 +304,14 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
           ]);
           const cfg = new Map<string, LiveCfg>();
           const ensure = (k: string) => { if (!cfg.has(k)) cfg.set(k, { goals: [], manager_direction: null }); return cfg.get(k)!; };
-          for (const g of (goalsRes.data || []) as any[]) {
+          for (const g of goalsRes.data || []) {
             const entry = ensure(`${g.user_id}|${g.client_id}`);
             const daily = g.is_auto_calculated && g.monthly_target
               ? Math.ceil(Number(g.monthly_target) / 22)
               : (Number(g.daily_target) || 0);
             entry.goals.push({ id: g.id, goal_name: g.goal_name, goal_type: g.goal_type, daily_target: daily, parent_goal_id: g.parent_goal_id ?? null });
           }
-          for (const s of (settingsRes.data || []) as any[]) {
+          for (const s of settingsRes.data || []) {
             ensure(`${s.user_id}|${s.client_id}`).manager_direction = s.manager_direction ?? null;
           }
           setLiveConfig(cfg);
@@ -396,7 +415,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
         .select('id, goal_name, goal_type, daily_target, monthly_target, is_auto_calculated')
         .eq('user_id', targetUserId)
         .eq('client_id', log.client_id)
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         // Soft-delete only sets deleted_at (is_active stays true), so without this
         // filter a recalculate would re-inject removed goals into the log snapshot.
         .is('deleted_at', null)
@@ -444,17 +463,17 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
     const { data: updatedData, error } = await supabase
       .from('daily_checkin_logs')
       .update({
-        daily_meetings_target: newMeetings as any,
+        daily_meetings_target: newMeetings,
         // Com submetas penduradas em Atividades, a meta e a soma delas. Sem isto,
         // um "Recalcular" devolvia a meta ao valor cru da configuracao e ela
         // voltava a divergir do realizado, que e somado.
         daily_revenue_target: resolveStdTarget(
-          subGoalIds(customGoals as any, STD_ATIVIDADES),
-          customGoals as any,
+          subGoalIds(customGoals, STD_ATIVIDADES),
+          customGoals,
           newRevenue,
-        ) as any,
+        ),
         custom_goals_targets: JSON.stringify(customGoalsTargets)
-      } as any)
+      })
       .eq('id', log.id)
       .select('id');
 
@@ -554,7 +573,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
         : "Metas recalculadas com sucesso!"
       );
       fetchLogs();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error recalculating:', error);
       toast.error(error.message || "Erro ao recalcular");
     } finally {
@@ -737,7 +756,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
                     {format(new Date(date + 'T12:00:00'), "EEEE, dd 'de' MMMM", { locale: ptBR })}
                   </h3>
                   {dateLogs.map((log) => {
-                    const customAchieved = parseJsonField<CustomGoalAchieved>(log.checkout_custom_goals_achieved);
+                    const customAchieved = parseJsonField<CheckoutEntry>(log.checkout_custom_goals_achieved);
                     
                     return (
                       <div key={log.id} className="border rounded-lg p-4 space-y-3">
@@ -860,8 +879,10 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
                             </div>
                             {isDevCheckin ? (
                               <div className="space-y-1 text-xs">
-                                {(log.priorities as any[]).map((task: any, idx: number) => {
-                                  const ach = (customAchieved as any[]).find((a) => a && a.id === task.id);
+                                {(log.priorities ?? []).map((task, idx) => {
+                                  const ach = customAchieved.find(
+                                    (entry): entry is CheckinTask => entry.id === task.id && 'status' in entry,
+                                  );
                                   const isDone = ach?.status === 'done';
                                   const doneAt = ach?.done_at;
                                   return (
@@ -900,7 +921,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
                               if (isDevCheckin || snapshotGoals.length === 0) return null;
                               return (
                                 <div className="grid grid-cols-3 gap-2 text-xs mt-2 pt-2 border-t border-border/50">
-                                  {snapshotGoals.map((goal: any) => (
+                                  {snapshotGoals.map((goal) => (
                                     <div key={goal.id}>
                                       Meta {goal.goal_name}: {formatValue(Number(goal.daily_target) || 0, goal.goal_type || 'number')}
                                     </div>
@@ -933,7 +954,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
 
                         {/* Check-out info */}
                         {log.checkout_at && (() => {
-                          const checkoutGoals = parseJsonField(log.checkout_custom_goals_achieved);
+                          const checkoutGoals = parseJsonField<CheckoutEntry>(log.checkout_custom_goals_achieved);
                           const isDevCheckout = checkoutGoals.length > 0 && 'status' in (checkoutGoals[0] || {});
                           return (
                           <div className="bg-muted/50 rounded-lg p-3 space-y-2">
@@ -946,7 +967,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
                             </div>
                             {isDevCheckout ? (
                               <div className="space-y-1 text-xs">
-                                {(checkoutGoals as any[]).map((task: any, idx: number) => (
+                                {checkoutGoals.filter((task): task is CheckinTask => 'status' in task).map((task, idx) => (
                                   <div key={task.id || idx} className="flex items-center gap-1.5">
                                     {task.status === 'done' ? (
                                       <CheckCircle2 className="h-3 w-3 text-green-500" />
@@ -991,7 +1012,7 @@ export function CheckinLogsView({ clientId, userId, showUserSelector = false }: 
                                 {/* Custom Goals Achieved */}
                                 {customAchieved.length > 0 && (
                                   <div className="grid grid-cols-3 gap-2 text-xs mt-2 pt-2 border-t border-border/50">
-                                    {customAchieved.map((goal) => (
+                                    {customAchieved.filter((goal): goal is CustomGoalAchieved => 'achieved' in goal).map((goal) => (
                                       <div key={goal.id} className="flex items-center gap-1">
                                         {goal.goal_name}: {formatValue(goal.achieved, goal.goal_type)}
                                         {getAchievementBadge(goal.achieved, goal.daily_target)}

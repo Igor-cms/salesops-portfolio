@@ -19,14 +19,14 @@ export function AccountStrategicExtras({ clientId }: { clientId: string }) {
     queryFn: async () => {
       const now = new Date();
       const [planningRes, ticketsRes] = await Promise.all([
-        (supabase as any)
+        supabase
           .from('monthly_planning')
           .select('id')
           .eq('client_id', clientId)
           .eq('year', now.getFullYear())
           .eq('month', now.getMonth() + 1)
           .maybeSingle(),
-        (supabase as any)
+        supabase
           .from('support_tickets')
           .select('id, title, status, priority')
           .eq('client_id', clientId)
@@ -36,7 +36,7 @@ export function AccountStrategicExtras({ clientId }: { clientId: string }) {
       ]);
       let decisions: { id: string; decision: string | null; recommendation: string | null }[] = [];
       if (planningRes.data?.id) {
-        const { data: decs } = await (supabase as any)
+        const { data: decs } = await supabase
           .from('monthly_decisions')
           .select('id, decision, recommendation')
           .eq('planning_id', planningRes.data.id)
@@ -78,7 +78,7 @@ export function AccountStrategicExtras({ clientId }: { clientId: string }) {
             Suporte em aberto ({tickets.length})
           </p>
           <div className="space-y-2">
-            {tickets.map((t: any) => (
+            {tickets.map((t) => (
               <div key={t.id} className="flex items-center justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0 text-sm">
                 <span className="truncate">{t.title}</span>
                 <Badge variant={t.priority === 'urgent' || t.priority === 'high' ? 'destructive' : 'secondary'} className="shrink-0 text-[10px]">

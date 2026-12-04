@@ -5,8 +5,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Plus, Trash2, GripVertical, ListChecks, ChevronDown, ChevronRight, Check, X, RotateCcw } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
 import { toast } from "sonner";
-import { parseJsonField } from "@/lib/parseJsonField";
+import { parseCheckinJsonRecords, type CheckinJsonRecord } from "./checkinJson";
 import { useAuth } from "@/contexts/AuthContext";
 import { syncTemplateToOpenDevLog, devTaskChanges, insertCheckinEditedNotification } from "@/lib/checkinSync";
 import {
@@ -39,7 +40,7 @@ interface DevTask {
 }
 
 // Normalize a DB time value ('HH:MM:SS' | null) to the 'HH:MM' the input uses.
-const toTimeInput = (v?: string | null) => (v ? String(v).slice(0, 5) : "");
+const toTimeInput = (v: unknown) => (typeof v === "string" ? v.slice(0, 5) : "");
 
 interface PreviousTask {
   id: string;
@@ -254,8 +255,8 @@ export function DeveloperTasksSection({ memberId, clientId }: DeveloperTasksSect
       title: t.title,
       description: t.description || "",
       sort_order: t.sort_order,
-      start_time: toTimeInput((t as any).start_time),
-      end_time: toTimeInput((t as any).end_time),
+      start_time: toTimeInput("start_time" in t ? t.start_time : null),
+      end_time: toTimeInput("end_time" in t ? t.end_time : null),
       completed_yesterday: doneIds.has(t.id),
     }));
 
@@ -282,24 +283,28 @@ export function DeveloperTasksSection({ memberId, clientId }: DeveloperTasksSect
 
     if (data && data.length > 0) {
       const log = data[0];
-      const goalsArray = parseJsonField(log.checkout_custom_goals_achieved);
-      const priorities = parseJsonField(log.priorities);
+      const goalsArray = parseCheckinJsonRecords(log.checkout_custom_goals_achieved);
+      const priorities = parseCheckinJsonRecords(log.priorities);
 
       const completedIds = new Set<string>();
-      const goalsMap = new Map<string, any>();
-      goalsArray.forEach((g: any) => { if (g?.id) goalsMap.set(g.id, g); });
+      const goalsMap = new Map<string, CheckinJsonRecord>();
+      goalsArray.forEach((goal) => {
+        if (typeof goal.id === "string") goalsMap.set(goal.id, goal);
+      });
 
-      if (priorities && Array.isArray(priorities)) {
+      if (priorities.length > 0) {
         const taskResults: PreviousTask[] = priorities
-          .map((p: any) => {
-            const goalEntry = goalsMap.get(p.id);
+          .filter((priority): priority is CheckinJsonRecord & { id: string; title: string } =>
+            typeof priority.id === "string" && typeof priority.title === "string")
+          .map((priority) => {
+            const goalEntry = goalsMap.get(priority.id);
             const isDone = goalEntry?.status === "done";
             if (isDone) {
-              completedIds.add(p.id);
+              completedIds.add(priority.id);
             }
             return {
-              id: p.id,
-              title: p.title,
+              id: priority.id,
+              title: priority.title,
               status: isDone ? "done" as const : "not_done" as const,
             };
           });
@@ -378,7 +383,7 @@ export function DeveloperTasksSection({ memberId, clientId }: DeveloperTasksSect
             sort_order: i,
             start_time: task.start_time || null,
             end_time: task.end_time || null,
-          } as any);
+          } as unknown as Database["public"]["Tables"]["developer_checkin_tasks"]["Insert"]);
         } else {
           await supabase
             .from("developer_checkin_tasks")
@@ -388,7 +393,7 @@ export function DeveloperTasksSection({ memberId, clientId }: DeveloperTasksSect
               sort_order: i,
               start_time: task.start_time || null,
               end_time: task.end_time || null,
-            } as any)
+            } as unknown as Database["public"]["Tables"]["developer_checkin_tasks"]["Update"])
             .eq("id", task.id);
         }
       }
@@ -405,7 +410,7 @@ export function DeveloperTasksSection({ memberId, clientId }: DeveloperTasksSect
           .eq("user_id", memberId)
           .eq("client_id", clientId)
           .maybeSingle();
-        const result = await syncTemplateToOpenDevLog(memberId, clientId, (tzRow as any)?.timezone ?? null);
+        const result = await syncTemplateToOpenDevLog(memberId, clientId, tzRow?.timezone ?? null);
         if (result) {
           await insertCheckinEditedNotification({
             ownerId: memberId,

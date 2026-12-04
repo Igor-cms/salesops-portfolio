@@ -31,7 +31,7 @@ O Supabase local baixa vários containers na primeira inicialização e pode exi
 1. Clone o repositório e entre na pasta:
 
    ```sh
-   git clone <URL-DO-REPOSITORIO>
+   git clone https://github.com/Igor-cms/salesops-portfolio.git
    cd salesops-portfolio
    ```
 
@@ -45,6 +45,12 @@ O Supabase local baixa vários containers na primeira inicialização e pode exi
    A CLI mostra a URL local e a chave **Publishable**. Use essa chave; nunca use uma chave `Secret` no frontend.
 
 3. Crie o arquivo local de ambiente:
+
+   ```sh
+   cp .env.example .env.local
+   ```
+
+   No PowerShell:
 
    ```powershell
    Copy-Item .env.example .env.local

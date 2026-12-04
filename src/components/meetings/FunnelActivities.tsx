@@ -190,9 +190,8 @@ export function FunnelActivities({
    * tarefa — assim não há dois donos da verdade.
    */
   const syncMirroredTask = async (a: FunnelActivity) => {
-    const sb = supabase as any;
     if (!a.responsible_user_id) {
-      await sb.from('tasks').delete().eq('funnel_activity_id', a.id);
+      await supabase.from('tasks').delete().eq('funnel_activity_id', a.id);
       return;
     }
     const fields = {
@@ -210,8 +209,8 @@ export function FunnelActivities({
       .eq('funnel_activity_id', a.id)
       .maybeSingle();
     const { error } = existing
-      ? await sb.from('tasks').update(fields).eq('id', existing.id)
-      : await sb.from('tasks').insert({
+      ? await supabase.from('tasks').update(fields).eq('id', existing.id)
+      : await supabase.from('tasks').insert({
           ...fields,
           funnel_activity_id: a.id,
           created_by: user?.id ?? null,
@@ -226,7 +225,7 @@ export function FunnelActivities({
     queryFn: async () => {
       // `as any`: responsible_user_id é coluna nova, ainda não está nos types
       // gerados pelo Lovable (padrão já usado nas outras tabelas recentes).
-      let q = (supabase as any).from('funnel_activities').select('*').eq('client_id', clientId).order('sort_order');
+      let q = supabase.from('funnel_activities').select('*').eq('client_id', clientId).order('sort_order');
       q = pipelineId ? q.eq('pipeline_pipedrive_id', pipelineId) : q.is('pipeline_pipedrive_id', null);
       const { data, error } = await q;
       if (error) throw error;
@@ -256,7 +255,7 @@ export function FunnelActivities({
 
   const saveMutation = useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: Partial<FunnelActivity> }) => {
-      const { error } = await (supabase as any).from('funnel_activities').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id);
+      const { error } = await supabase.from('funnel_activities').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id);
       if (error) throw error;
       // Título, prazo, métrica e conclusão também viajam para a tarefa da pessoa.
       const current = items.find((i) => i.id === id);

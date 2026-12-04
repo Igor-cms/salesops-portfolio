@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -26,6 +25,12 @@ interface WeeklyOverviewSectionProps {
 }
 
 type Period = 'week' | 'month';
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
 
 interface CardData {
   key: string;
@@ -108,7 +113,7 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
       const { data: roleRows } = await supabase
         .from('user_roles')
         .select('user_id, role')
-        .in('role', ['sales_rep', 'developer'] as any);
+        .in('role', ['sales_rep', 'developer']);
       const allowedIds = Array.from(new Set((roleRows || []).map(r => r.user_id)));
       if (allowedIds.length === 0) {
         setProfiles([]);
@@ -118,8 +123,8 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
         .from('profiles')
         .select('id, full_name, email')
         .in('id', allowedIds)
-        .eq('is_active', true as any)
-        .eq('is_approved', true as any)
+        .eq('is_active', 'true')
+        .eq('is_approved', true)
         .order('full_name');
       setProfiles(data || []);
     })();
@@ -201,13 +206,21 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
           const achieved = parseJsonField(log.checkout_custom_goals_achieved);
           const statusMap = new Map<string, string>();
           for (const a of achieved) {
-            if (a && a.id) statusMap.set(String(a.id), a.status);
+            const item = asRecord(a);
+            if (
+              item?.id &&
+              (typeof item.id === 'string' || typeof item.id === 'number') &&
+              typeof item.status === 'string'
+            ) {
+              statusMap.set(String(item.id), item.status);
+            }
           }
 
           if (Array.isArray(priorities)) {
-            priorities.forEach((p: any, idx: number) => {
-              if (!p || !p.title) return;
-              const key = String(p.title).trim().toLowerCase();
+            priorities.forEach((priority, idx) => {
+              const p = asRecord(priority);
+              if (!p || typeof p.title !== 'string') return;
+              const key = p.title.trim().toLowerCase();
               if (!key) return;
               const st = statusMap.get(String(p.id));
               const isDone = st === 'done';
@@ -223,9 +236,10 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
           }
 
           // Extra checkout-only tasks (added at checkout) sort after proposed ones.
-          (Array.isArray(achieved) ? achieved : []).forEach((a: any, idx: number) => {
-            if (a && a.is_extra && a.title) {
-              const key = String(a.title).trim().toLowerCase();
+          achieved.forEach((value, idx) => {
+            const a = asRecord(value);
+            if (a?.is_extra === true && typeof a.title === 'string') {
+              const key = a.title.trim().toLowerCase();
               if (!key) return;
               const isDone = a.status === 'done';
               const existing = taskMap.get(key);
@@ -325,7 +339,7 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
           .select('id, goal_name, monthly_target, daily_target, is_auto_calculated')
           .eq('user_id', selectedUserId)
           .in('client_id', clientIds)
-          .eq('is_active', true as any)
+          .eq('is_active', true)
           .is('deleted_at', null),
         // Checkout logs for custom goals achieved + core check-in fields
         supabase
@@ -373,17 +387,24 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
       const logBasedGoals = new Map<string, { title: string; achieved: number; targetSum: number; goalType: string }>();
       for (const log of logs) {
         const achieved = parseJsonField(log.checkout_custom_goals_achieved);
-        for (const item of achieved) {
-          if (!item || !item.id || typeof item.achieved !== 'number') continue;
+        for (const value of achieved) {
+          const item = asRecord(value);
+          if (
+            !item ||
+            !item.id ||
+            (typeof item.id !== 'string' && typeof item.id !== 'number') ||
+            typeof item.achieved !== 'number'
+          ) continue;
           // Developer task entries use a 'status' field instead of goal_name — skip them
           if ('status' in item && !item.goal_name) continue;
-          customGoalAchievedMap.set(item.id, (customGoalAchievedMap.get(item.id) || 0) + item.achieved);
-          const existing = logBasedGoals.get(item.id);
+          const goalId = String(item.id);
+          customGoalAchievedMap.set(goalId, (customGoalAchievedMap.get(goalId) || 0) + item.achieved);
+          const existing = logBasedGoals.get(goalId);
           if (existing) {
             existing.achieved += Number(item.achieved || 0);
             existing.targetSum += Number(item.daily_target || 0);
           } else {
-            logBasedGoals.set(item.id, {
+            logBasedGoals.set(goalId, {
               title: String(item.goal_name || item.title || 'Sem nome'),
               achieved: Number(item.achieved || 0),
               targetSum: Number(item.daily_target || 0),
@@ -593,9 +614,14 @@ export function WeeklyOverviewSection({ currentUserId }: WeeklyOverviewSectionPr
         for (const log of logs) {
           const achieved = parseJsonField(log.checkout_custom_goals_achieved);
           for (const it of achieved) {
-            if (it && it.id === goalId && typeof it.achieved === 'number' && it.achieved > 0) {
+            const item = asRecord(it);
+            if (
+              item?.id === goalId &&
+              typeof item.achieved === 'number' &&
+              item.achieved > 0
+            ) {
               items.push({
-                primary: `${it.achieved} ${goalName}`,
+                primary: `${item.achieved} ${goalName}`,
                 secondary: `Reportado em ${fmtDate(log.log_date)}`,
               });
             }

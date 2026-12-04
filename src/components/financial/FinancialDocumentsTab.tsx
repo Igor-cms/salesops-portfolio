@@ -10,7 +10,11 @@ import {
   Download, Trash2, Eye, Calendar, Search, File, ClipboardList, CreditCard
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import { FinancialDocumentUploadDialog } from './FinancialDocumentUploadDialog';
+import {
+  FinancialDocumentUploadDialog,
+  isFinancialDocumentType,
+  type FinancialDocumentType,
+} from './FinancialDocumentUploadDialog';
 import { DocumentRequirementsPanel } from './DocumentRequirementsPanel';
 import { format, parseISO, startOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -26,6 +30,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { getErrorMessage, type FinancialDatabase } from './financialDatabase';
 
 interface FinancialDocument {
   id: string;
@@ -66,8 +71,21 @@ interface Profile {
   phone?: string | null;
 }
 
+interface ContractDraftSummary {
+  profile_id: string;
+  data_inicio: string | null;
+  contract_type: string | null;
+  telefone: string | null;
+  pj_data_abertura: string | null;
+}
+
+interface UserRoleRow {
+  user_id: string;
+  role: string;
+}
+
 // contract_drafts e profiles.phone ainda não estão no types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as FinancialDatabase;
 
 /** Nulo conta como ativo — mesma regra da ficha da pessoa. */
 const isActiveProfile = (p: Profile) => p.is_active !== false && p.is_active !== 'false';
@@ -147,9 +165,9 @@ export function FinancialDocumentsTab() {
       // Via `db`: profiles.phone é coluna nova e ainda não está no types.ts
       // gerado, o que faria o select inteiro falhar na checagem de tipos.
       const { data: profilesData, error: profilesError } = await db
-        .from('profiles')
+        .from<Profile>('profiles')
         .select('id, full_name, email, is_active, created_at, phone')
-        .eq('is_approved', true as any)
+        .eq('is_approved', true)
         .order('full_name');
 
       if (profilesError) throw profilesError;
@@ -159,7 +177,7 @@ export function FinancialDocumentsTab() {
       // A ficha manda; sem ela, cai no created_at do perfil — mesma regra que a
       // ficha da pessoa já aplica.
       const { data: draftsData } = await db
-        .from('contract_drafts')
+        .from<ContractDraftSummary>('contract_drafts')
         .select('profile_id, data_inicio, contract_type, telefone, pj_data_abertura');
 
       const entradas: Record<string, string | null> = {};
@@ -194,39 +212,39 @@ export function FinancialDocumentsTab() {
       // um cliente de alguém do time — no perfil os dois são iguais.
       // Owner entra na mesma busca: o dono não entrega documento para a própria
       // empresa, então não faz sentido cobrá-lo no painel de pendências.
-      const { data: roleRows, error: roleError } = await supabase
-        .from('user_roles')
+      const { data: roleRows, error: roleError } = await db
+        .from<UserRoleRow>('user_roles')
         .select('user_id, role')
-        .in('role', ['client', 'owner'] as any);
+        .in('role', ['client', 'owner']);
 
       if (roleError) throw roleError;
-      const rows = (roleRows || []) as { user_id: string; role: string }[];
+      const rows = roleRows || [];
       setClientAccountIds(new Set(rows.filter((r) => r.role === 'client').map((r) => r.user_id)));
       setOwnerAccountIds(new Set(rows.filter((r) => r.role === 'owner').map((r) => r.user_id)));
 
       // Fetch clients for the dialog
-      const { data: clientsData, error: clientsError } = await supabase
-        .from('clients')
+      const { data: clientsData, error: clientsError } = await db
+        .from<Client>('clients')
         .select('id, name')
-        .eq('is_active', true as any)
+        .eq('is_active', true)
         .order('name');
 
       if (clientsError) throw clientsError;
       setClients(clientsData || []);
 
       // Fetch document requirements
-      const { data: requirementsData, error: requirementsError } = await supabase
-        .from('document_requirements')
+      const { data: requirementsData, error: requirementsError } = await db
+        .from<DocumentRequirement>('document_requirements')
         .select('*')
-        .eq('is_active', true as any);
+        .eq('is_active', true);
 
       if (requirementsError) throw requirementsError;
-      setRequirements((requirementsData || []) as DocumentRequirement[]);
+      setRequirements(requirementsData || []);
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao carregar dados',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -268,10 +286,10 @@ export function FinancialDocumentsTab() {
       });
 
       fetchData();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao excluir',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -302,10 +320,10 @@ export function FinancialDocumentsTab() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao baixar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
@@ -325,10 +343,10 @@ export function FinancialDocumentsTab() {
       if (error) throw error;
 
       window.open(data.signedUrl, '_blank');
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao visualizar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
@@ -404,6 +422,12 @@ export function FinancialDocumentsTab() {
       setUploadPrefill(null);
     }
   };
+
+  const defaultUploadTypeCandidate =
+    uploadPrefill?.type || (activeDocType === 'visao_geral' ? 'nota_fiscal' : activeDocType);
+  const defaultUploadType: FinancialDocumentType = isFinancialDocumentType(defaultUploadTypeCandidate)
+    ? defaultUploadTypeCandidate
+    : 'nota_fiscal';
 
   if (loading) {
     return (
@@ -634,7 +658,7 @@ export function FinancialDocumentsTab() {
         onOpenChange={handleDialogOpenChange}
         profiles={profiles}
         clients={clients}
-        defaultType={(uploadPrefill?.type || (activeDocType === 'visao_geral' ? 'nota_fiscal' : activeDocType)) as any}
+        defaultType={defaultUploadType}
         onSuccess={fetchData}
         prefillEntityType={uploadPrefill?.entityType}
         prefillEntityId={uploadPrefill?.entityId}

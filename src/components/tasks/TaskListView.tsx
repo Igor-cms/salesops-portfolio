@@ -21,7 +21,7 @@ interface TaskListViewProps {
   onDelete: (task: Task) => void;
   onDuplicate?: (task: Task) => void;
   onClick: (task: Task) => void;
-  onQuickAdd: (title: string) => Promise<any>;
+  onQuickAdd: (title: string) => Promise<unknown>;
   searchQuery: string;
   showEmptyState?: boolean;
   onOpenCreateDialog?: () => void;

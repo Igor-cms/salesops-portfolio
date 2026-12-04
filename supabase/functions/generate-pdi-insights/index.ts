@@ -10,6 +10,39 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+type MetricKey = 'checkinCompliance' | 'checkoutCompliance' | 'meetingsAchievement' | 'revenueAchievement' | 'confidence';
+type MetricCategory = 'strength' | 'neutral' | 'improvement';
+type MetricsAnalysis = Record<MetricKey, { value: number; category: MetricCategory }>;
+
+interface PdiInsights {
+  strengths: string[];
+  improvements: string[];
+  recommendations: string[];
+  patterns: {
+    consistency: string;
+    targetAchievement: string;
+    blockers: string[];
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isPdiInsights(value: unknown): value is PdiInsights {
+  if (!isRecord(value) || !isRecord(value.patterns)) return false;
+  return isStringArray(value.strengths)
+    && isStringArray(value.improvements)
+    && isStringArray(value.recommendations)
+    && typeof value.patterns.consistency === 'string'
+    && typeof value.patterns.targetAchievement === 'string'
+    && isStringArray(value.patterns.blockers);
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -109,7 +142,7 @@ serve(async (req) => {
     const canAchieveRate = checkinsCompleted > 0 ? (canAchieveCount / checkinsCompleted) * 100 : 0;
 
     // Pre-categorize metrics for clarity
-    const metricsAnalysis = {
+    const metricsAnalysis: MetricsAnalysis = {
       checkinCompliance: {
         value: checkinComplianceRate,
         category: checkinComplianceRate >= 75 ? 'strength' : checkinComplianceRate >= 60 ? 'neutral' : 'improvement'
@@ -158,7 +191,8 @@ ${goals?.map(g => `- ${g.goal_name}: Meta mensal ${g.monthly_target}, Meta diár
 
 ### Feedback de Gestores/Liderança
 ${managerFeedbacks?.map(f => {
-  const authorName = Array.isArray(f.author) ? f.author[0]?.full_name : (f.author as any)?.full_name;
+  const author = Array.isArray(f.author) ? f.author[0] : f.author;
+  const authorName = isRecord(author) && typeof author.full_name === 'string' ? author.full_name : null;
   return `- ${authorName || 'Gestor'} (${new Date(f.created_at).toLocaleDateString('pt-BR')}): "${f.feedback_content}"`;
 }).join('\n') || 'Nenhum feedback de gestores registrado'}
 
@@ -241,7 +275,7 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem blocos de código)
     
     console.log('Lovable AI response:', content);
 
-    let insights;
+    let insights: PdiInsights;
     try {
       // Clean up potential markdown formatting
       let cleanContent = content.trim();
@@ -255,10 +289,11 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem blocos de código)
         cleanContent = cleanContent.slice(0, -3);
       }
       
-      insights = JSON.parse(cleanContent.trim());
+      const parsed: unknown = JSON.parse(cleanContent.trim());
+      if (!isPdiInsights(parsed)) throw new Error('Invalid insight response');
       
       // Validate and fix contradictions
-      insights = validateAndFixContradictions(insights, metricsAnalysis);
+      insights = validateAndFixContradictions(parsed, metricsAnalysis);
       
     } catch (e) {
       console.error('Failed to parse AI response:', e);
@@ -337,9 +372,9 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem blocos de código)
 
 // Validate and fix contradictions between strengths and improvements
 function validateAndFixContradictions(
-  insights: any, 
-  metricsAnalysis: Record<string, { value: number; category: string }>
-): any {
+  insights: PdiInsights,
+  metricsAnalysis: MetricsAnalysis,
+): PdiInsights {
   const keywords = {
     checkin: ['check-in', 'checkin', 'check in', 'registro diário', 'registros diários'],
     checkout: ['check-out', 'checkout', 'check out', 'saída'],
@@ -351,17 +386,17 @@ function validateAndFixContradictions(
   const fixedInsights = { ...insights };
 
   // Check each metric and ensure correct placement
-  for (const [metric, { category }] of Object.entries(metricsAnalysis)) {
+  for (const [metric, { category }] of Object.entries(metricsAnalysis) as Array<[MetricKey, MetricsAnalysis[MetricKey]]>) {
     const metricKeywords = keywords[metric as keyof typeof keywords] || [];
     
     if (category === 'strength') {
       // Remove from improvements if present
-      fixedInsights.improvements = fixedInsights.improvements.filter((item: string) => 
+      fixedInsights.improvements = fixedInsights.improvements.filter((item) =>
         !metricKeywords.some(kw => item.toLowerCase().includes(kw))
       );
     } else if (category === 'improvement') {
       // Remove from strengths if present
-      fixedInsights.strengths = fixedInsights.strengths.filter((item: string) => 
+      fixedInsights.strengths = fixedInsights.strengths.filter((item) =>
         !metricKeywords.some(kw => item.toLowerCase().includes(kw))
       );
     }
@@ -372,13 +407,13 @@ function validateAndFixContradictions(
 
 // Generate fallback insights based on metrics when AI fails
 function generateFallbackInsights(
-  metricsAnalysis: Record<string, { value: number; category: string }>
-): any {
+  metricsAnalysis: MetricsAnalysis,
+): PdiInsights {
   const strengths: string[] = [];
   const improvements: string[] = [];
   const recommendations: string[] = [];
 
-  const metricLabels: Record<string, { strength: string; improvement: string }> = {
+  const metricLabels: Record<MetricKey, { strength: string; improvement: string }> = {
     checkinCompliance: {
       strength: 'Alta consistência nos check-ins diários',
       improvement: 'Melhorar frequência de check-ins diários'
@@ -401,7 +436,7 @@ function generateFallbackInsights(
     }
   };
 
-  for (const [metric, { category }] of Object.entries(metricsAnalysis)) {
+  for (const [metric, { category }] of Object.entries(metricsAnalysis) as Array<[MetricKey, MetricsAnalysis[MetricKey]]>) {
     const labels = metricLabels[metric];
     if (!labels) continue;
 

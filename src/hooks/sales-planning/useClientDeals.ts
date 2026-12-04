@@ -24,7 +24,7 @@ export function useClientDeals(
     enabled: !!clientId && !!pipelineId,
     staleTime: 60 * 1000,
     queryFn: async (): Promise<SpDeal[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('pipedrive_deals')
         .select('pipedrive_id, title, organization_name, amount, stage_id, status, pipedrive_stage_change_time, pipedrive_add_time, owner_email, expected_close_date, won_date')
         .eq('client_id', clientId)

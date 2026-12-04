@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -41,6 +40,26 @@ export interface CreateNoteInput {
   title?: string;
   guestCompany?: string;
   rawText: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isMeetingPriority(value: unknown): value is MeetingActionItem['suggested_priority'] {
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'urgent';
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (
+    isRecord(error)
+    && typeof error.message === 'string'
+    && error.message
+  ) {
+    return error.message;
+  }
+  return fallback;
 }
 
 export function useMeetingNotes(clientFilter?: string) {
@@ -99,28 +118,34 @@ export function useMeetingNotes(clientFilter?: string) {
       if (noteError) throw noteError;
 
       // 2. Chama o motor de IA
-      const { data: ai, error: aiError } = await supabase.functions.invoke('meeting-summarize', {
+      const { data: ai, error: aiError } = await supabase.functions.invoke<unknown>('meeting-summarize', {
         body: { rawText: input.rawText, source: input.source },
       });
       if (aiError) throw aiError;
-      if (ai?.error) throw new Error(ai.error);
+      if (!isRecord(ai)) throw new Error('Invalid meeting summary response');
+      if (ai.error) {
+        throw new Error(typeof ai.error === 'string' ? ai.error : 'Failed to generate meeting summary');
+      }
 
       // 3. Grava resumo + status
       const { error: updateError } = await supabase
         .from('meeting_notes')
-        .update({ summary: ai.summary || null, status: 'summarized' })
+        .update({ summary: typeof ai.summary === 'string' ? ai.summary || null : null, status: 'summarized' })
         .eq('id', note.id);
       if (updateError) throw updateError;
 
       // 4. Insere as atividades propostas
-      const items = (ai.actionItems || []).map((it: any) => ({
-        note_id: note.id,
-        client_id: input.clientId,
-        title: it.title,
-        description: it.description || null,
-        suggested_priority: it.priority || 'medium',
-        status: 'proposed',
-      }));
+      const items = (Array.isArray(ai.actionItems) ? ai.actionItems : []).flatMap((item) => {
+        if (!isRecord(item) || typeof item.title !== 'string') return [];
+        return [{
+          note_id: note.id,
+          client_id: input.clientId,
+          title: item.title,
+          description: typeof item.description === 'string' ? item.description : null,
+          suggested_priority: isMeetingPriority(item.priority) ? item.priority : 'medium',
+          status: 'proposed' as const,
+        }];
+      });
       if (items.length > 0) {
         const { error: itemsError } = await supabase.from('meeting_action_items').insert(items);
         if (itemsError) throw itemsError;
@@ -132,10 +157,10 @@ export function useMeetingNotes(clientFilter?: string) {
       });
       await fetchNotes();
       return note.id;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Erro ao processar',
-        description: error.message || 'Falha ao gerar o resumo',
+        description: getErrorMessage(error, 'Falha ao gerar o resumo'),
         variant: 'destructive',
       });
       return null;
@@ -176,10 +201,10 @@ export function useMeetingNotes(clientFilter?: string) {
       toast({ title: 'Atividade aprovada', description: 'Tarefa criada no gestor.' });
       await fetchNotes();
       return true;
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: 'Erro',
-        description: error.message || 'Falha ao aprovar atividade',
+        description: getErrorMessage(error, 'Falha ao aprovar atividade'),
         variant: 'destructive',
       });
       return false;
@@ -195,8 +220,8 @@ export function useMeetingNotes(clientFilter?: string) {
       if (error) throw error;
       await fetchNotes();
       return true;
-    } catch (error: any) {
-      toast({ title: 'Erro', description: error.message, variant: 'destructive' });
+    } catch (error) {
+      toast({ title: 'Erro', description: getErrorMessage(error, 'Falha ao rejeitar atividade'), variant: 'destructive' });
       return false;
     }
   };
@@ -208,8 +233,8 @@ export function useMeetingNotes(clientFilter?: string) {
       setNotes((prev) => prev.filter((n) => n.id !== noteId));
       toast({ title: 'Nota removida' });
       return true;
-    } catch (error: any) {
-      toast({ title: 'Erro', description: error.message, variant: 'destructive' });
+    } catch (error) {
+      toast({ title: 'Erro', description: getErrorMessage(error, 'Falha ao remover nota'), variant: 'destructive' });
       return false;
     }
   };

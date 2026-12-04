@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
@@ -38,6 +37,10 @@ import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
 import { useDashboardData, useInvalidateDashboard, ClientDashboardData, TodaySale, TodayMeetingRow, getTodayInTimezone, getBrtDayBoundsAsUtc } from '@/hooks/useDashboardData';
 import { INTERNAL_ACCOUNT_CLIENT_ID } from '@/contexts/ClientContext';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
 
 type CardDialogConfig =
   | { kind: 'deals'; period: 'daily' | 'weekly' | 'monthly'; clientIds: string[]; currency: string; title: string }
@@ -142,7 +145,7 @@ export default function Dashboard() {
         .from('daily_checkin_settings')
         .select('id')
         .eq('user_id', user!.id)
-        .eq('checkin_enabled', true as any)
+        .eq('checkin_enabled', 'true')
         .limit(1);
       return (data && data.length > 0);
     },
@@ -219,9 +222,12 @@ export default function Dashboard() {
       let dealsDeleted = 0;
       for (const r of results) {
         if (r.status === 'fulfilled') {
-          const payload = (r.value as any)?.data ?? r.value;
-          dealsUpserted += Number(payload?.records_upserted ?? 0);
-          dealsDeleted += Number(payload?.records_deleted ?? 0);
+          const response = r.value;
+          const payload = isRecord(response) && 'data' in response ? response.data : response;
+          if (isRecord(payload)) {
+            dealsUpserted += Number(payload.records_upserted ?? 0);
+            dealsDeleted += Number(payload.records_deleted ?? 0);
+          }
         }
       }
       const dealsChanged = dealsUpserted + dealsDeleted > 0;

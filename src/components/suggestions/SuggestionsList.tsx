@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SuggestionResponseHistory } from "./SuggestionResponseHistory";
@@ -41,11 +40,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+type SuggestionStatus = "pending" | "in_progress" | "done" | "future" | "rejected";
+type SuggestionStatusFilter = SuggestionStatus | "all";
+
 interface Suggestion {
   id: string;
   page_route: string;
   content: string;
-  status: "pending" | "in_progress" | "done" | "future" | "rejected";
+  status: SuggestionStatus;
   owner_response: string | null;
   owner_responded_at: string | null;
   user_reply: string | null;
@@ -60,7 +62,7 @@ interface Suggestion {
   profiles?: {
     full_name: string | null;
     email: string;
-  };
+  } | null;
 }
 
 interface SuggestionsListProps {
@@ -75,6 +77,14 @@ const statusConfig = {
   future: { label: "Futuro", icon: Calendar, color: "bg-blue-500/20 text-blue-500" },
   rejected: { label: "Não será feito", icon: XCircle, color: "bg-red-500/20 text-red-500" },
 };
+
+function isSuggestionStatus(value: string): value is SuggestionStatus {
+  return Object.prototype.hasOwnProperty.call(statusConfig, value);
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 const pageNames: Record<string, string> = {
   "/": "Dashboard",
@@ -116,9 +126,9 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
   const [selectedSuggestion, setSelectedSuggestion] = useState<Suggestion | null>(null);
   const [replyText, setReplyText] = useState("");
   const [ownerResponse, setOwnerResponse] = useState("");
-  const [ownerStatus, setOwnerStatus] = useState<string>("");
+  const [ownerStatus, setOwnerStatus] = useState<SuggestionStatus | "">("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<SuggestionStatusFilter>("all");
   const [deletingSuggestionId, setDeletingSuggestionId] = useState<string | null>(null);
 
   const handleDelete = async (id: string) => {
@@ -139,11 +149,12 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
   const [userFilter, setUserFilter] = useState<string>("all");
 
   const handlePriorityChange = async (id: string, val: string) => {
-    const priority = val === "none" ? null : parseInt(val);
+    const priority = val === "none" ? null : Number(val);
+    if (priority !== null && ![1, 2, 3].includes(priority)) return;
     try {
       const { error } = await supabase
         .from("suggestions")
-        .update({ priority } as any)
+        .update({ priority: priority === null ? null : String(priority) })
         .eq("id", id);
       if (error) throw error;
       setSuggestions(prev =>
@@ -152,7 +163,7 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
       toast.success("Prioridade atualizada!");
     } catch (error) {
       console.error("Error updating priority:", error);
-      toast.error(`Erro ao atualizar prioridade: ${error?.message ?? error}`);
+      toast.error(`Erro ao atualizar prioridade: ${getErrorMessage(error)}`);
     }
   };
 
@@ -187,7 +198,7 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
   const fetchSuggestions = async () => {
     setIsLoading(true);
     try {
-      let query = supabase
+      const query = supabase
         .from("suggestions")
         .select(`
           *,
@@ -198,7 +209,16 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
       const { data, error } = await query;
 
       if (error) throw error;
-      setSuggestions((data as Suggestion[]) || []);
+      const normalized = (data ?? []).flatMap((row): Suggestion[] => {
+        if (!isSuggestionStatus(row.status)) return [];
+        const priority = row.priority === null ? null : Number(row.priority);
+        return [{
+          ...row,
+          status: row.status,
+          priority: priority !== null && Number.isFinite(priority) ? priority : null,
+        }];
+      });
+      setSuggestions(normalized);
     } catch (error) {
       console.error("Error fetching suggestions:", error);
       toast.error("Erro ao carregar sugestões");
@@ -238,7 +258,7 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
       fetchSuggestions();
     } catch (error) {
       console.error("Error responding:", error);
-      toast.error(`Erro ao responder: ${error?.message ?? error}`);
+      toast.error(`Erro ao responder: ${getErrorMessage(error)}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -266,7 +286,7 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
       fetchSuggestions();
     } catch (error) {
       console.error("Error replying:", error);
-      toast.error(`Erro ao enviar feedback: ${error?.message ?? error}`);
+      toast.error(`Erro ao enviar feedback: ${getErrorMessage(error)}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -417,7 +437,12 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
               {canManageSuggestions && (
                 <div className="space-y-3">
                   <Label>Atualizar Status</Label>
-                  <Select value={ownerStatus} onValueChange={setOwnerStatus}>
+                  <Select
+                    value={ownerStatus}
+                    onValueChange={(value) => {
+                      if (isSuggestionStatus(value)) setOwnerStatus(value);
+                    }}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Selecione o status" />
                     </SelectTrigger>
@@ -496,7 +521,12 @@ export function SuggestionsList({ open, onOpenChange }: SuggestionsListProps) {
           <div className="flex flex-col min-h-0 flex-1 space-y-4">
             {/* Filters */}
             <div className="flex flex-wrap gap-2">
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <Select
+                value={statusFilter}
+                onValueChange={(value) => {
+                  if (value === "all" || isSuggestionStatus(value)) setStatusFilter(value);
+                }}
+              >
                 <SelectTrigger className="w-[140px]">
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>

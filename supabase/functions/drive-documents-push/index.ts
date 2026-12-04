@@ -7,6 +7,7 @@
 // ser chamado à mão pelo botão do Financeiro, para quem não quer esperar.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const GOOGLE_CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID');
 const GOOGLE_CLIENT_SECRET = Deno.env.get('GOOGLE_CLIENT_SECRET');
@@ -41,6 +42,46 @@ const AREAS: Record<string, string> = { comercial: 'Comercial', tech: 'Tech' };
 const MAX_TENTATIVAS = 5;
 const LOTE = 25;
 
+interface GoogleAuth {
+  access_token: string | null;
+  refresh_token: string;
+  expires_at: string | null;
+}
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGoogleAuth(value: unknown): value is GoogleAuth {
+  return isRecord(value)
+    && typeof value.refresh_token === 'string'
+    && (typeof value.access_token === 'string' || value.access_token === null)
+    && (typeof value.expires_at === 'string' || value.expires_at === null);
+}
+
+interface FinancialDocument {
+  id: string;
+  type: 'contrato_trabalho' | 'nota_fiscal' | 'comprovante_pagamento';
+  file_path: string;
+  file_type: string | null;
+  reference_month: string | null;
+  user_id: string;
+  drive_file_id: string | null;
+}
+
+interface PushResult {
+  documento: string;
+  arquivo?: string;
+  erro?: string;
+}
+
 /** Tira só o que o sistema de arquivos recusa. Acento fica: o padrão da pasta usa. */
 function nomeSeguro(s: string): string {
   return s.replace(/[\/\\:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
@@ -57,7 +98,7 @@ function extensaoDe(filePath: string): string {
 // ---------------------------------------------------------------------------
 
 /** Access token válido, renovando pelo refresh quando faltar menos de um minuto. */
-async function tokenValido(supabase: any, auth: any): Promise<string> {
+async function tokenValido(supabase: SupabaseClient, auth: GoogleAuth): Promise<string> {
   const expira = auth.expires_at ? new Date(auth.expires_at).getTime() : 0;
   if (auth.access_token && expira > Date.now() + 60_000) return auth.access_token;
 
@@ -71,7 +112,7 @@ async function tokenValido(supabase: any, auth: any): Promise<string> {
       grant_type: 'refresh_token',
     }),
   });
-  const data = await res.json();
+  const data = await res.json() as GoogleTokenResponse;
   if (!res.ok) {
     // invalid_grant quase sempre significa uma destas: o acesso foi revogado na
     // conta do Google, ou a tela de consentimento do projeto está em "Testing",
@@ -79,6 +120,7 @@ async function tokenValido(supabase: any, auth: any): Promise<string> {
     throw new Error(`Renovação do token falhou: ${data.error_description || data.error}`);
   }
 
+  if (!data.access_token) throw new Error('Renovação do token não retornou access_token');
   const expiresAt = new Date(Date.now() + (data.expires_in ?? 3600) * 1000).toISOString();
   await supabase.from('drive_sync_auth')
     .update({ access_token: data.access_token, expires_at: expiresAt })
@@ -187,7 +229,7 @@ async function subirArquivo(
  */
 async function destinoDe(
   token: string,
-  doc: any,
+  doc: FinancialDocument,
   nomePessoa: string,
   area: string | null,
 ): Promise<{ pastaId: string; nomeArquivo: string }> {
@@ -229,10 +271,11 @@ serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
   try {
-    const { data: auth } = await supabase
+    const { data: authData } = await supabase
       .from('drive_sync_auth').select('*').eq('id', true).maybeSingle();
 
-    if (!auth?.refresh_token) {
+    const auth = isGoogleAuth(authData) ? authData : null;
+    if (!auth) {
       // Sem conta conectada não é erro: é a instalação ainda não configurada.
       return new Response(JSON.stringify({ conectado: false, processados: 0 }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -263,7 +306,7 @@ serve(async (req) => {
     // Para com folga antes do teto de 150s da edge function; o que sobrar sai
     // na próxima rodada do cron.
     const prazo = Date.now() + 110_000;
-    const resultados: any[] = [];
+    const resultados: PushResult[] = [];
     // Conta TUDO que saiu da fila, inclusive o que foi pulado — sem isso, um
     // documento apagado faria o retorno dizer que ainda há trabalho sobrando.
     let tratados = 0;

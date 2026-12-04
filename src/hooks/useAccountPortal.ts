@@ -53,6 +53,30 @@ function periodRanges() {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseStrategyMetrics(value: unknown): StrategyFocusMetric[] {
+  let parsed = value;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((metric: unknown) => (
+    isRecord(metric)
+    && typeof metric.label === 'string'
+    && typeof metric.expected === 'string'
+    && typeof metric.actual === 'string'
+      ? [{ label: metric.label, expected: metric.expected, actual: metric.actual }]
+      : []
+  ));
+}
+
 interface DealRow {
   amount: number | null;
   organization_name: string | null;
@@ -85,7 +109,7 @@ export function usePortalPipeline(clientId: string | null | undefined) {
       if (pErr) throw pErr;
 
       const newClients = (pipelines || []).find(
-        (p: any) => (p.name ?? '').trim().toLowerCase() === PROSPECT_PIPELINE_NAME.toLowerCase(),
+        (p) => (p.name ?? '').trim().toLowerCase() === PROSPECT_PIPELINE_NAME.toLowerCase(),
       );
       const pipelineId: string | null = newClients?.pipedrive_id ?? null;
       if (!pipelineId) return { pipelineId: null, stages: [] as FunnelStageDef[] };
@@ -98,9 +122,9 @@ export function usePortalPipeline(clientId: string | null | undefined) {
       if (sErr) throw sErr;
 
       const ordered: FunnelStageDef[] = (stages || [])
-        .filter((s: any) => (s.name ?? '').trim().toLowerCase() !== EXCLUDED_STAGE)
-        .sort((a: any, b: any) => (a.stage_order ?? 0) - (b.stage_order ?? 0))
-        .map((s: any) => ({ id: s.pipedrive_id, name: s.name, leadTime: null }));
+        .filter((s) => (s.name ?? '').trim().toLowerCase() !== EXCLUDED_STAGE)
+        .sort((a, b) => (a.stage_order ?? 0) - (b.stage_order ?? 0))
+        .map((s) => ({ id: s.pipedrive_id, name: s.name, leadTime: null }));
 
       return { pipelineId, stages: ordered };
     },
@@ -142,8 +166,8 @@ export function useAccountPortalMetrics(
           .lte('created_at', now),
       ]);
 
-      const mMonth = (meetingsMonth.data || []) as any[];
-      const m3m = (meetings3m.data || []) as any[];
+      const mMonth = meetingsMonth.data || [];
+      const m3m = meetings3m.data || [];
       const meetings_completed = mMonth.filter((m) => m.status === 'completed').length;
       const unique_companies = new Set(
         mMonth.map((m) => (m.guest_company ?? '').trim()).filter((c) => c.length > 0),
@@ -159,18 +183,17 @@ export function useAccountPortalMetrics(
       // e ganhos/perdidos em 3m (conversão, ciclo, recompra). Paginado: o
       // PostgREST corta em 1000 linhas mesmo com .limit() maior, e um mês de
       // conta grande já passa disso (Summit fez ~790 em julho).
+      const buildDealQuery = () => supabase
+        .from('pipedrive_deals')
+        .select(dealSelect)
+        .eq('client_id', cid)
+        .eq('pipeline_id', pipelineId ?? '');
       const dealsPage = (
-        apply: (q: any) => any,
+        apply: (q: ReturnType<typeof buildDealQuery>) => ReturnType<typeof buildDealQuery>,
       ): Promise<DealRow[]> =>
         pipelineId
           ? fetchAllRows<DealRow>((from, to) =>
-              apply(
-                supabase
-                  .from('pipedrive_deals')
-                  .select(dealSelect)
-                  .eq('client_id', cid)
-                  .eq('pipeline_id', pipelineId),
-              ).range(from, to),
+              apply(buildDealQuery()).range(from, to),
             )
           : Promise.resolve([]);
 
@@ -248,13 +271,13 @@ export function useClientPortalKpis(clientId: string | null | undefined) {
     queryKey: ['client-portal-kpis', clientId],
     enabled: !!clientId,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_portal_kpis')
         .select('kpi_key, visible, sort_order')
         .eq('client_id', clientId as string);
       if (error) throw error;
       const overrides = new Map<string, { visible: boolean; sort_order: number }>(
-        (data || []).map((r: any) => [r.kpi_key, { visible: r.visible, sort_order: r.sort_order }]),
+        (data || []).map((r) => [r.kpi_key, { visible: r.visible, sort_order: r.sort_order }]),
       );
       const resolved: PortalKpiResolved[] = PORTAL_KPIS.map((def) => {
         const o = overrides.get(def.key);
@@ -271,7 +294,7 @@ export function useClientPortalKpis(clientId: string | null | undefined) {
   const toggle = useMutation({
     mutationFn: async ({ key, visible }: { key: string; visible: boolean }) => {
       const def = PORTAL_KPI_BY_KEY[key];
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('client_portal_kpis')
         .upsert(
           {
@@ -366,34 +389,26 @@ export function useStrategyFocus(clientId: string | null | undefined) {
     queryKey,
     enabled: !!clientId,
     queryFn: async (): Promise<StrategyFocus | null> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_strategy_focus')
         .select('headline, summary, metrics, body, revenue_target, target_aov, period_label, wins, gaps, plan')
         .eq('client_id', clientId as string)
         .maybeSingle();
       if (error) throw error;
       if (!data) return null;
-      // jsonb pode chegar como string via PostgREST.
-      const raw = (data as any).metrics;
-      let metrics: StrategyFocusMetric[] = [];
-      try {
-        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (Array.isArray(parsed)) metrics = parsed;
-      } catch {
-        metrics = [];
-      }
+      const metrics = parseStrategyMetrics(data.metrics);
       const num = (v: unknown) => (v == null || v === '' ? null : Number(v));
       return {
-        headline: (data as any).headline ?? null,
-        summary: (data as any).summary ?? null,
+        headline: data.headline ?? null,
+        summary: data.summary ?? null,
         metrics,
-        body: (data as any).body ?? null,
-        revenueTarget: num((data as any).revenue_target),
-        targetAov: num((data as any).target_aov),
-        periodLabel: (data as any).period_label ?? null,
-        wins: (data as any).wins ?? null,
-        gaps: (data as any).gaps ?? null,
-        plan: (data as any).plan ?? null,
+        body: data.body ?? null,
+        revenueTarget: num(data.revenue_target),
+        targetAov: num(data.target_aov),
+        periodLabel: data.period_label ?? null,
+        wins: data.wins ?? null,
+        gaps: data.gaps ?? null,
+        plan: data.plan ?? null,
       };
     },
   });
@@ -403,7 +418,7 @@ export function useStrategyFocus(clientId: string | null | undefined) {
     mutationFn: async (patch: Partial<StrategyFocus>) => {
       const cur = query.data;
       const next = { ...(cur ?? {}), ...patch } as Partial<StrategyFocus>;
-      const { error } = await (supabase as any).from('client_strategy_focus').upsert(
+      const { error } = await supabase.from('client_strategy_focus').upsert(
         {
           client_id: clientId,
           headline: next.headline ?? null,
@@ -446,13 +461,13 @@ export function useClientPortalSections(clientId: string | null | undefined) {
     queryKey,
     enabled: !!clientId,
     queryFn: async (): Promise<PortalSectionResolved[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('client_portal_sections')
         .select('section_key, visible, sort_order')
         .eq('client_id', clientId as string);
       if (error) throw error;
       const overrides = new Map<string, { visible: boolean; sort_order: number }>(
-        (data || []).map((r: any) => [r.section_key, { visible: r.visible, sort_order: r.sort_order }]),
+        (data || []).map((r) => [r.section_key, { visible: r.visible, sort_order: r.sort_order }]),
       );
       return PORTAL_SECTIONS.map((def) => {
         const o = overrides.get(def.key);
@@ -471,7 +486,7 @@ export function useClientPortalSections(clientId: string | null | undefined) {
   const setVisible = useMutation({
     mutationFn: async ({ key, visible }: { key: string; visible: boolean }) => {
       const current = (query.data ?? []).find((s) => s.key === key);
-      const { error } = await (supabase as any).from('client_portal_sections').upsert(
+      const { error } = await supabase.from('client_portal_sections').upsert(
         {
           client_id: clientId,
           section_key: key,
@@ -497,7 +512,7 @@ export function useClientPortalSections(clientId: string | null | undefined) {
         sort_order: (i + 1) * 10,
         updated_at: new Date().toISOString(),
       }));
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('client_portal_sections')
         .upsert(rows, { onConflict: 'client_id,section_key' });
       if (error) throw error;
@@ -542,7 +557,7 @@ export function useLastMeetingNote(clientId: string | null | undefined) {
     queryKey: ['portal-last-meeting', clientId],
     enabled: !!clientId,
     queryFn: async (): Promise<LastMeetingNote | null> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('meeting_notes')
         .select('id, title, guest_company, occurred_at, created_at, summary, client_summary, client_visible')
         .eq('client_id', clientId as string)
@@ -569,7 +584,7 @@ export function useClientMeetingNotes(
     queryKey: ['portal-meeting-history', clientId],
     enabled: !!clientId,
     queryFn: async (): Promise<LastMeetingNote[]> => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('meeting_notes')
         .select('id, title, guest_company, occurred_at, created_at, summary, client_summary, client_visible')
         .eq('client_id', clientId as string)
@@ -590,7 +605,7 @@ export function usePublishMeetingNote(clientId: string | null | undefined) {
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (args.client_visible !== undefined) patch.client_visible = args.client_visible;
       if (args.client_summary !== undefined) patch.client_summary = args.client_summary;
-      const { error } = await (supabase as any).from('meeting_notes').update(patch).eq('id', args.id);
+      const { error } = await supabase.from('meeting_notes').update(patch).eq('id', args.id);
       if (error) throw error;
     },
     onSuccess: () => {

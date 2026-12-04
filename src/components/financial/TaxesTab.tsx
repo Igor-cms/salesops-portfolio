@@ -21,6 +21,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { getErrorMessage } from './financialDatabase';
 
 interface Tax {
   id: string;
@@ -94,10 +95,10 @@ export function TaxesTab() {
 
       if (error) throw error;
       setTaxes((data || []) as Tax[]);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao carregar impostos',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -137,10 +138,10 @@ export function TaxesTab() {
       });
 
       fetchTaxes();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao excluir',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -167,10 +168,10 @@ export function TaxesTab() {
       });
 
       fetchTaxes();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao atualizar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }
@@ -225,10 +226,10 @@ export function TaxesTab() {
 
       setDialogOpen(false);
       fetchTaxes();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: 'Erro ao salvar',
-        description: error.message,
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     }

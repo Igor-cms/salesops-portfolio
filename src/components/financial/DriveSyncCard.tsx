@@ -16,9 +16,10 @@ import {
 import { AlertCircle, Check, Clock, HardDrive, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
+import { type FinancialDatabase } from './financialDatabase';
 
 // Tabela nova, ainda fora do types.ts gerado.
-const db = supabase as unknown as { from: (table: string) => any };
+const db = supabase as unknown as FinancialDatabase;
 
 interface DriveStatus {
   conectado: boolean;
@@ -44,9 +45,9 @@ export function DriveSyncCard() {
     queryKey: ['drive-outbox-count'],
     queryFn: async () => {
       const [pend, err] = await Promise.all([
-        db.from('drive_document_outbox').select('id', { count: 'exact', head: true })
+        db.from<{ id: string }>('drive_document_outbox').select('id', { count: 'exact', head: true })
           .eq('status', 'pending'),
-        db.from('drive_document_outbox').select('id', { count: 'exact', head: true })
+        db.from<{ id: string }>('drive_document_outbox').select('id', { count: 'exact', head: true })
           .eq('status', 'error'),
       ]);
       return { pendentes: pend.count ?? 0, erros: err.count ?? 0 };

@@ -26,7 +26,7 @@ export function usePlanningTargets(
     enabled: !!clientId && !!pipelineId && !!period,
     queryFn: async (): Promise<PlanningTarget | null> => {
       if (!period) return null;
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('sp_planning_targets')
         .select('*')
         .eq('client_id', clientId)
@@ -45,7 +45,7 @@ export function usePlanningTargets(
       const { data: userData } = await supabase.auth.getUser();
       const existing = query.data;
       if (existing) {
-        const { error } = await (supabase as any)
+        const { error } = await supabase
           .from('sp_planning_targets')
           .update({
             revenue_target: input.revenue_target,
@@ -54,7 +54,7 @@ export function usePlanningTargets(
           .eq('id', existing.id);
         if (error) throw error;
       } else {
-        const { error } = await (supabase as any)
+        const { error } = await supabase
           .from('sp_planning_targets')
           .insert({
             client_id: clientId,

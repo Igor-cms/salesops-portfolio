@@ -55,17 +55,19 @@ export function CoachProposalCard({
   const [applying, setApplying] = useState(false);
   const [applied, setApplied] = useState(false);
 
-  const i = proposal.input as Record<string, any>;
+  const i = proposal.input;
   // Estado editável — começa no que o Coach propôs.
   const [stageId, setStageId] = useState<string>(i.stage_id ? String(i.stage_id) : '');
   const [amount, setAmount] = useState<string>(i.amount != null ? String(i.amount) : '');
-  const [closeDate, setCloseDate] = useState<string>(i.expected_close_date ?? '');
-  const [title, setTitle] = useState<string>(i.title ?? '');
-  const [subject, setSubject] = useState<string>(i.subject ?? '');
-  const [type, setType] = useState<string>(i.type ?? 'task');
-  const [dueDate, setDueDate] = useState<string>(i.due_date ?? '');
-  const [note, setNote] = useState<string>(i.note ?? '');
-  const [content, setContent] = useState<string>(i.content ?? '');
+  const [closeDate, setCloseDate] = useState<string>(
+    typeof i.expected_close_date === 'string' ? i.expected_close_date : '',
+  );
+  const [title, setTitle] = useState<string>(typeof i.title === 'string' ? i.title : '');
+  const [subject, setSubject] = useState<string>(typeof i.subject === 'string' ? i.subject : '');
+  const [type, setType] = useState<string>(typeof i.type === 'string' ? i.type : 'task');
+  const [dueDate, setDueDate] = useState<string>(typeof i.due_date === 'string' ? i.due_date : '');
+  const [note, setNote] = useState<string>(typeof i.note === 'string' ? i.note : '');
+  const [content, setContent] = useState<string>(typeof i.content === 'string' ? i.content : '');
 
   const apply = async () => {
     setApplying(true);
