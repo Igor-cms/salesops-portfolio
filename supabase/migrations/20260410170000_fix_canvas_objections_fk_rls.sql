@@ -2,9 +2,22 @@
 -- The table was created without constraints due to out-of-migration-flow changes.
 
 -- 1. Add FK from created_by to profiles (required for PostgREST join in CanvasObjectionLibrary)
-ALTER TABLE public.canvas_objections
-  ADD CONSTRAINT canvas_objections_created_by_fkey
-  FOREIGN KEY (created_by) REFERENCES public.profiles(id) ON DELETE SET NULL;
+DO $migration$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.canvas_objections'::regclass
+      AND conname = 'canvas_objections_created_by_fkey'
+      AND contype = 'f'
+      AND confrelid = 'public.profiles'::regclass
+  ) THEN
+    ALTER TABLE public.canvas_objections
+      ADD CONSTRAINT canvas_objections_created_by_fkey
+      FOREIGN KEY (created_by) REFERENCES public.profiles(id) ON DELETE SET NULL;
+  END IF;
+END
+$migration$;
 
 -- 2. Enable RLS (was disabled outside migration flow)
 ALTER TABLE public.canvas_objections ENABLE ROW LEVEL SECURITY;
