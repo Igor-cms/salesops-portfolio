@@ -28,26 +28,31 @@ WHERE role = 'manager'::app_role
 
 -- 3) Ativar Igor Campos (is_active está NULL).
 UPDATE public.profiles
-SET is_active = 'true'
-WHERE email = 'demo-user-3@example.com';
+SET is_active = true
+WHERE email = 'demo-user-3@example.com'
+  AND is_active IS DISTINCT FROM false;
 
--- 4) Garantir que todo usuário aprovado fique automaticamente ativo:
--- 4a) Backfill: aprovados com is_active null/false/'' viram 'true'.
+-- 4) Garantir que usuários aprovados sem desativação explícita fiquem ativos.
+-- 4a) Backfill: aprovados com is_active nulo viram true; false explícito é mantido.
 UPDATE public.profiles
-SET is_active = 'true'
+SET is_active = true
 WHERE is_approved = true
-  AND (is_active IS NULL OR lower(trim(is_active)) IN ('', 'false', '0', 'no'));
+  AND is_active IS NULL;
 
--- 4b) Trigger: ao aprovar (is_approved -> true) ou inserir aprovado, força is_active='true'.
+-- 4b) Trigger: ao inserir ou aprovar, ativa a conta sem reativar desativações posteriores.
 CREATE OR REPLACE FUNCTION public.auto_activate_on_approval()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path TO 'public'
 AS $$
 BEGIN
-  IF NEW.is_approved = true THEN
-    IF NEW.is_active IS NULL OR lower(trim(NEW.is_active)) IN ('', 'false', '0', 'no') THEN
-      NEW.is_active := 'true';
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.is_approved = true THEN
+      NEW.is_active := true;
+    END IF;
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF NEW.is_approved = true AND OLD.is_approved IS DISTINCT FROM true THEN
+      NEW.is_active := true;
     END IF;
   END IF;
   RETURN NEW;

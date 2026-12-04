@@ -9,14 +9,14 @@ BEGIN
   -- Never override a manual is_active change.
   IF TG_OP = 'INSERT' THEN
     IF NEW.is_approved = true
-       AND (NEW.is_active IS NULL OR lower(trim(NEW.is_active)) IN ('', 'false', '0', 'no')) THEN
-      NEW.is_active := 'true';
+       AND (NEW.is_active IS NULL OR NEW.is_active = false) THEN
+      NEW.is_active := true;
     END IF;
   ELSIF TG_OP = 'UPDATE' THEN
     IF NEW.is_approved = true
        AND COALESCE(OLD.is_approved, false) = false
-       AND (NEW.is_active IS NULL OR lower(trim(NEW.is_active)) IN ('', 'false', '0', 'no')) THEN
-      NEW.is_active := 'true';
+       AND (NEW.is_active IS NULL OR NEW.is_active = false) THEN
+      NEW.is_active := true;
     END IF;
   END IF;
   RETURN NEW;
