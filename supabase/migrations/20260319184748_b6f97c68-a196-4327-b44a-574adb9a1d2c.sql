@@ -1,0 +1,1 @@
+ALTER TABLE public.suggestions ADD COLUMN priority smallint DEFAULT NULL;

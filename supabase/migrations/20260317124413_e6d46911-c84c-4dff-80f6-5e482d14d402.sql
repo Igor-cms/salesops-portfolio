@@ -1,0 +1,2 @@
+ALTER TABLE public.meetings DROP CONSTRAINT meetings_status_check;
+ALTER TABLE public.meetings ADD CONSTRAINT meetings_status_check CHECK (status = ANY (ARRAY['scheduled'::text, 'completed'::text, 'no_show'::text, 'cancelled'::text, 'rescheduled'::text, 'sales_rep_missed'::text]));

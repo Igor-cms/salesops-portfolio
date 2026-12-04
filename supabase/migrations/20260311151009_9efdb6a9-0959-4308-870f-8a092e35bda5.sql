@@ -1,0 +1,1 @@
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS scheduling_client_id UUID REFERENCES public.clients(id) ON DELETE SET NULL;

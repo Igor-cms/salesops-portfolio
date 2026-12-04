@@ -1,0 +1,2 @@
+ALTER TABLE public.suggestions DROP CONSTRAINT suggestions_status_check;
+ALTER TABLE public.suggestions ADD CONSTRAINT suggestions_status_check CHECK (status IN ('pending', 'in_progress', 'done', 'future', 'rejected'));

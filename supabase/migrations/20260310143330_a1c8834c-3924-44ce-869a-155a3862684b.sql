@@ -1,0 +1,1 @@
+ALTER TABLE public.suggestions ADD COLUMN IF NOT EXISTS ai_generated_prompt text, ADD COLUMN IF NOT EXISTS user_observation text;

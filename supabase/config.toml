@@ -1,0 +1,25 @@
+project_id = "salesops-portfolio-demo"
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/**"]
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[functions.generate-password-link]
+verify_jwt = false
+
+[functions.pipedrive-webhook]
+verify_jwt = false
+
+# O Google chama /callback sem JWT nenhum. As demais ações da função validam o
+# token na mão e exigem owner — ver drive-documents-oauth/index.ts.
+[functions.drive-documents-oauth]
+verify_jwt = false
+
+# Mesmo motivo: o callback do Google chega sem JWT. As ações de conectar e
+# desconectar validam o token na mão e exigem owner — ver kb-drive-oauth.
+[functions.kb-drive-oauth]
+verify_jwt = false
