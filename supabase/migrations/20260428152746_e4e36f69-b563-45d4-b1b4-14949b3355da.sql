@@ -23,6 +23,9 @@ CREATE INDEX IF NOT EXISTS idx_sync_log_client_started
 
 ALTER TABLE public.pipedrive_sync_log ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can view sync log for assigned clients" ON public.pipedrive_sync_log;
+DROP POLICY IF EXISTS "Managers can manage sync log" ON public.pipedrive_sync_log;
+
 CREATE POLICY "Users can view sync log for assigned clients"
   ON public.pipedrive_sync_log FOR SELECT
   USING (public.has_client_access(auth.uid(), client_id));

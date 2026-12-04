@@ -1,4 +1,5 @@
 DROP POLICY IF EXISTS "Owners can update all profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Approvers can update profiles" ON public.profiles;
 
 CREATE POLICY "Approvers can update profiles"
 ON public.profiles

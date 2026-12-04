@@ -1,3 +1,7 @@
+DROP POLICY IF EXISTS "Developers can view all suggestions" ON public.suggestions;
+DROP POLICY IF EXISTS "Developers can update all suggestions" ON public.suggestions;
+DROP POLICY IF EXISTS "Owner and Developer can delete suggestions" ON public.suggestions;
+
 -- SELECT: developers veem todas as sugestões
 CREATE POLICY "Developers can view all suggestions"
 ON public.suggestions
@@ -14,4 +18,5 @@ USING (public.has_role(auth.uid(), 'developer'));
 CREATE POLICY "Owner and Developer can delete suggestions"
 ON public.suggestions
 FOR DELETE
+TO authenticated
 USING (public.is_owner(auth.uid()) OR public.has_role(auth.uid(), 'developer'));

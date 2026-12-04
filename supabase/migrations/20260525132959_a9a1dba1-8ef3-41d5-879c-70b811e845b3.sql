@@ -14,6 +14,7 @@ ALTER TABLE public.pipeline_monthly_targets ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Managers can manage pipeline_monthly_targets" ON public.pipeline_monthly_targets;
 DROP POLICY IF EXISTS "Authenticated users can view pipeline_monthly_targets" ON public.pipeline_monthly_targets;
+DROP POLICY IF EXISTS "Authenticated users can manage pipeline_monthly_targets" ON public.pipeline_monthly_targets;
 
 CREATE POLICY "Authenticated users can manage pipeline_monthly_targets"
   ON public.pipeline_monthly_targets FOR ALL
